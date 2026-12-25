@@ -56,7 +56,8 @@
 
             <div class="composer">
               <textarea id="creator-input" rows="1" placeholder="描述修改想法，或粘贴内容…" aria-label="对创造者说"></textarea>
-              <button id="creator-send" class="send-btn" title="发送（Ctrl+Enter）" aria-label="发送">
+              <button id="creator-stop" class="stop-btn" type="button" hidden>停止</button>
+              <button id="creator-send" class="send-btn" title="发送（Enter）" aria-label="发送">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>
               </button>
             </div>
@@ -92,6 +93,7 @@
             </div>
             <div class="tester-foot">
               <button id="btn-reopen" class="link-btn" type="button" hidden>重开本轮</button>
+              <button id="tester-stop" class="link-btn" type="button" hidden>停止</button>
               <span id="tester-round-note" class="foot-note"></span>
             </div>
           </div>

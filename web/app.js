@@ -19,6 +19,7 @@ const S = {
   creatorSeen: 0,
   creatorError: null,
   creatorStartedAt: null,
+  snippets: new Map(),
   roundBlocks: [],
   roundText: '',
   roundSeen: 0,
@@ -133,7 +134,7 @@ async function init() {
     toast(err.message, true)
     clearProject()
   }
-  setInterval(pollTrial, 2500)
+  setInterval(() => { pollTrial(); pollCreator() }, 2500)
   setInterval(() => {
     const el = document.getElementById('thinking-time')
     if (el && S.busy.creator) {
@@ -350,13 +351,34 @@ function renderCreatorNotice() {
   }
 }
 
-function blockHtml(b, isNew) {
+function extractExperiment(text) {
+  const raw = String(text || '')
+  const fence = raw.match(/```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)```/)
+  if (fence && fence[1].trim()) return fence[1].trim()
+  const idx = raw.indexOf('实验输入')
+  if (idx >= 0) {
+    const rest = raw.slice(idx).replace(/^[^\n]*\n?/, '').trim()
+    if (rest) return rest
+  }
+  return ''
+}
+
+function blockHtml(b, isNew, opts = {}) {
   if (!b) return ''
   if (b.kind === 'user') {
     return `<div class="msg user${isNew ? ' is-new' : ''}"><div class="bubble user">${esc(b.text)}</div></div>`
   }
   if (b.kind === 'assistant') {
-    return `<div class="msg assistant${isNew ? ' is-new' : ''}"><div class="bubble assistant">${esc(b.text)}</div></div>`
+    let extra = ''
+    if (opts.who === 'creator') {
+      const snippet = extractExperiment(b.text)
+      if (snippet) {
+        const key = `sp-${opts.idx}-${b.seq ?? 0}`
+        S.snippets.set(key, snippet)
+        extra = `<div class="msg-actions"><button class="link-btn" type="button" data-action="send-tester" data-snippet="${esc(key)}">发到试验田</button></div>`
+      }
+    }
+    return `<div class="msg assistant${isNew ? ' is-new' : ''}"><div class="bubble assistant">${esc(b.text)}${extra}</div></div>`
   }
   if (b.kind === 'tool') {
     const args = String(b.args || '').replace(/\s+/g, ' ').slice(0, 140)
@@ -440,7 +462,7 @@ function setStream(el, html) {
 function renderCreatorStream() {
   const el = $('#creator-stream')
   const blocks = S.creatorBlocks
-  const parts = blocks.map((b, i) => blockHtml(b, i >= S.creatorSeen))
+  const parts = blocks.map((b, i) => blockHtml(b, i >= S.creatorSeen, { who: 'creator', idx: i }))
   let reportHtml = ''
   const shownReport = S.report || S.lastReport
   if (shownReport) {
@@ -456,7 +478,7 @@ function renderCreatorStream() {
   const error = S.creatorError
     ? `<div class="msg assistant is-new"><div class="bubble error">${esc(S.creatorError)}</div></div>`
     : ''
-  const empty = '<div class="chat-empty">说说你想做个什么 skill；创造者会写稿，并替它拟一套达标标准。</div>'
+  const empty = '<div class="chat-empty">说说你想做个什么 skill；创造者会先问清用途、触发场景和验收期望，再动笔。</div>'
   setStream(el, parts.join('') + reportHtml + thinking + error || empty)
 }
 
@@ -492,6 +514,8 @@ function renderTesterHead() {
 
   const latest = latestRoundOf(p)
   $('#btn-reopen').hidden = !(open && S.viewRound === open.n)
+  const tstop = $('#tester-stop')
+  if (tstop) tstop.hidden = !(open && S.viewRound === open.n)
   $('#tester-round-note').textContent = open
     ? `当前第 ${open.n} 轮 · 试 v${open.version}`
     : latest
@@ -561,18 +585,36 @@ function renderTesterControls() {
 function updateCreatorBusy() {
   const btn = $('#creator-send')
   const input = $('#creator-input')
-  btn.disabled = S.busy.creator
-  input.disabled = S.busy.creator
-  btn.innerHTML = S.busy.creator
-    ? '<span class="spin" aria-hidden="true"></span>'
-    : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>'
+  btn.disabled = false
+  input.disabled = false
+  btn.title = S.busy.creator ? '插话（Enter）' : '发送（Enter）'
+  btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>'
+  const stop = $('#creator-stop')
+  if (stop) stop.hidden = !S.busy.creator
 }
 
 async function sendCreator() {
-  if (!S.project || S.busy.creator) return
+  if (!S.project) return
   const input = $('#creator-input')
   const text = (input.value || '').trim()
   if (!text) return
+
+  // 正在跑：Enter = 中途插话（steer），不打断当前回合。
+  if (S.busy.creator) {
+    S.drafts.creator = ''
+    input.value = ''
+    autoGrow(input)
+    S.creatorBlocks = [...S.creatorBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
+    renderCreatorStream()
+    try {
+      await api('creator/steer', { id: S.project.id, text })
+      toast('已插话')
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), true)
+    }
+    return
+  }
+
   S.busy.creator = true
   S.creatorStartedAt = Date.now()
   S.creatorError = null
@@ -599,6 +641,26 @@ async function sendCreator() {
   }
 }
 
+async function stopCreator() {
+  if (!S.project) return
+  try {
+    const v = await api('creator/stop', { id: S.project.id })
+    toast(v.accepted ? '已请求停止' : '没有正在跑的回合')
+  } catch (err) {
+    toast(err.message, true)
+  }
+}
+
+async function stopTester() {
+  if (!S.project) return
+  try {
+    const v = await api('round/stop', { id: S.project.id })
+    toast(v.accepted ? '已请求停止' : '没有正在跑的回合')
+  } catch (err) {
+    toast(err.message, true)
+  }
+}
+
 async function sendTester() {
   if (!S.project) return
   const input = $('#tester-input')
@@ -614,6 +676,28 @@ async function sendTester() {
     S.roundBlocks = [...S.roundBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
     S.roundSeen = S.roundBlocks.length
     renderTesterStream()
+  } catch (err) {
+    toast(err.message, true)
+  }
+}
+
+/** 把创造者给的「实验输入」直接发到试验田，省掉复制粘贴。 */
+async function sendSnippetToTester(key) {
+  if (!S.project) return
+  const text = S.snippets.get(key)
+  if (!text) return
+  const open = openRoundOf(S.project)
+  if (!open) {
+    toast('还没有进行中的轮次，等第一版出来后再发', true)
+    return
+  }
+  try {
+    if (S.viewRound !== open.n) await selectRound(open.n)
+    await api('round/prompt', { id: S.project.id, text })
+    S.roundBlocks = [...S.roundBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
+    S.roundSeen = S.roundBlocks.length
+    renderTesterStream()
+    toast('已发到试验田')
   } catch (err) {
     toast(err.message, true)
   }
@@ -684,6 +768,18 @@ async function pollTrial() {
     S.roundBlocks = nextBlocks
     S.roundText = nextText
     renderTesterStream()
+  }
+}
+
+async function pollCreator() {
+  if (!S.project || !S.busy.creator) return
+  if (document.hidden) return
+  const c = await api('creator/transcript', { id: S.project.id }).catch(() => null)
+  if (!c) return
+  const blocks = c.blocks || []
+  if (JSON.stringify(blocks) !== JSON.stringify(S.creatorBlocks)) {
+    S.creatorBlocks = blocks
+    renderCreatorStream()
   }
 }
 
@@ -1339,6 +1435,8 @@ function bindEvents() {
     renderCreatorHead()
   })
   $('#creator-send').addEventListener('click', sendCreator)
+  $('#creator-stop').addEventListener('click', stopCreator)
+  $('#tester-stop').addEventListener('click', stopTester)
   $('#tester-accept').addEventListener('click', onAcceptClick)
   $('#tester-send').addEventListener('click', sendTester)
   $('#btn-reopen').addEventListener('click', reopenRound)
@@ -1477,6 +1575,9 @@ async function onDocumentClick(e) {
         break
       case 'newfile-submit':
         await submitNewFile()
+        break
+      case 'send-tester':
+        await sendSnippetToTester(el.getAttribute('data-snippet'))
         break
       default:
         break

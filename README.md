@@ -98,12 +98,15 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 | `creator/message` | `{ id, text }` | 发消息给创造者，等回复；前后做 sync；第一次出现 v1 自动开第 1 轮 |
 | `creator/notify` | `{ id, text }` | 同 message（语义上是系统通知），不自动开轮 |
 | `creator/transcript` | `{ id }` | 创造者会话的结构化记录：`{ blocks, live }`（user / assistant / tool，注入上下文隐藏） |
+| `creator/steer` | `{ id, text }` | 中途插话（DSH 会话 steer）：把消息插进正在跑的回合，立即返回，不等待回复 |
+| `creator/stop` | `{ id }` | 停止创造者当前回合（sessionController.cancel） |
 | `round/start` | `{ id }` | 有 open 轮次则返回它，否则开新轮（需要 currentVersion≥1） |
 | `round/prompt` | `{ id, text }` | 把用户消息发进当前 open 轮的试验会话（不等待 idle） |
 | `round/transcript` | `{ id, round? }` | 当前轮（或指定轮）的转录：live 读取优先，否则读快照 |
 | `round/blocks` | `{ id, round? }` | 当前轮（或指定轮）的结构化记录：`{ round, live, blocks, text }`（界面用 blocks；没有 live 记录时回退 text） |
 | `round/accept` | `{ id }` | 验收当前 open 轮：存转录快照 → 审计员 LLM → 存报告 → acceptRound → 报告摘要通知创造者并等回复 |
 | `round/reopen` | `{ id }` | 作废当前 open 轮，同版本开新一轮 |
+| `round/stop` | `{ id }` | 停止试验田当前回合（sessionController.cancel） |
 | `round/next` | `{ id }` | sync 后若无 open 轮则按最新版本开新轮 |
 | `file/tree` | `{ id }` | 技能目录文件列表 `[{path,size}]` |
 | `file/read` | `{ id, path }` | 读文本（≤512KB），拒绝越界路径 |
