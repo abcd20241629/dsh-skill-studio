@@ -1,7 +1,7 @@
 /* skill 创造台 — iOS 暖光玻璃 × 圈点 */
 :root {
   color-scheme: light;
-  --bg: #f4f0ea;
+  --bg: #f1f1ee;
   --surface: rgba(255, 255, 255, 0.78);
   --surface-solid: #ffffff;
   --surface-2: #fbf8f3;
@@ -354,7 +354,7 @@ button {
   box-shadow: var(--glow-blue);
 }
 .ph-ico.teal {
-  background: linear-gradient(180deg, #38c7c0 0%, #0f8a85 100%);
+  background: #2e8b6e;
   box-shadow: var(--glow-teal);
 }
 .ph-title {
@@ -1596,3 +1596,16 @@ details.tool-row .tool-result {
 
 /* 固定暖色主题：设计师定的就是暖米白玻璃，不随系统暗色模式切成黑乎乎一团 */
 
+
+/* ── 扁平层级：面板是唯一一层卡片，内部条目用底色 + 分隔线 ── */
+.strip { background: rgba(0, 0, 0, 0.035); border-radius: 6px; }
+.standard-list { background: transparent; border: 0; border-radius: 0; padding: 4px 2px; }
+.bubble { border-radius: 6px; padding: 8px 11px; }
+.bubble.user { background: var(--accent-soft); border-bottom-right-radius: 2px; }
+.bubble.assistant { background: rgba(0, 0, 0, 0.04); border: 0; box-shadow: none; border-bottom-left-radius: 2px; }
+.bubble.error { background: var(--danger-soft); border: 0; border-left: 3px solid var(--danger); border-radius: 6px; }
+details.tool-row { background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; padding: 0 2px; }
+.report-card { background: transparent; border: 0; border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); border-radius: 0; box-shadow: none; padding: 12px 2px; }
+.composer { background: var(--surface-solid); border: 0; border-bottom: 1px solid var(--line-strong); border-radius: 6px; box-shadow: none; }
+.notice { background: var(--warn-soft); border-radius: 6px; }
+.pill { background: rgba(0, 0, 0, 0.045); border-radius: 6px; }
