@@ -101,7 +101,7 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 | `creator/steer` | `{ id, text }` | 中途插话（DSH 会话 steer）：把消息插进正在跑的回合，立即返回，不等待回复 |
 | `creator/stop` | `{ id }` | 停止创造者当前回合（sessionController.cancel） |
 | `round/start` | `{ id }` | 有 open 轮次则返回它，否则开新轮（需要 currentVersion≥1） |
-| `round/prompt` | `{ id, text }` | 把用户消息发进当前 open 轮的试验会话（不等待 idle） |
+| `round/prompt` | `{ id, text }` | 把用户消息发进当前 open 轮的试验会话（不等待 idle）；会话里还没有「加载者须知」时先注入/前缀一份冻结版 skill 正文 |
 | `round/transcript` | `{ id, round? }` | 当前轮（或指定轮）的转录：live 读取优先，否则读快照 |
 | `round/blocks` | `{ id, round? }` | 当前轮（或指定轮）的结构化记录：`{ round, live, blocks, text }`（界面用 blocks；没有 live 记录时回退 text） |
 | `round/accept` | `{ id }` | 验收当前 open 轮：存转录快照 → 审计员 LLM → 存报告 → acceptRound → 报告摘要通知创造者并等回复 |
@@ -118,6 +118,7 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 | `publish` | `{ id, skillName?, description?, mode? }` | 改 SKILL.md frontmatter 的 name/description → 标 published → 同步 GitHub（未配置返回 unconfigured）。变种必须传 `mode`：`replace` = 变种接管原版名字、原版留在存放区；`coexist` = 原版从存放区挪回技能库、变种保留新名字 |
 | `settings/get` | `{}` | 设置（github、roles、currentId） |
 | `settings/set` | `{ github?, roles? }` | 改设置 |
+| `models/list` | `{}` | 宿主 `llm` 的 provider / model 目录，给设置弹窗做下拉选择 |
 
 ## 完整闭环（CLI 示例）
 
@@ -187,6 +188,10 @@ node scripts/studio.mjs publish '{"id":"st-xxxx","description":"一句话描述"
 - `file/save` 的 diff 统计 `added/removed/changed` 以「上一个版本快照 → 新版本快照」比对（`~changed` 为内容变更文件数）。
 
 ## 2026-12-25 验收后修复记录
+
+- **试验田加载的版本和本轮版本不一致**（第 1 轮记作 v1.0，试验会话却从实时技能库读到了最新稿 v4）：轮次开始时把该版本快照的 SKILL.md 全文冻结进「加载者须知 v1」注入试验会话，并明确禁用 `skill` 工具加载同名 skill（那个读的是创造者实时目录）。旧的 open 轮次下一次 prompt 时会补注入/前缀。成功注入会记在 round 上（`noticeInjected`），因为刚注入的消息在下一个 turn 开始前不会出现在 `snapshotEvents` 里，否则会重复注入。
+- **「验收这一轮」失败 422 `empty auditor output`**：审计员模型跑 high 推理档时把 4000 maxTokens 全部耗在推理上，正文为空。`llmOnce` 现在 maxTokens 8192、收 `reasoning-delta` / `usage` / `finish` 诊断；首轮无正文且设置了 reasoningEffort 时自动去掉 effort 重试; 仍无正文抛 `llm-failed` 并带 finish / 推理字数 / 输出 tokens 诊断。
+
 
 - **删草稿的死结**：`project/delete` 只删 `projects/<id>`，studio 新建的草稿目录仍留在技能库，导致同名重建报 `name-taken`。现改为：`origin.type === 'new'` 的草稿在删除时把技能目录 `rename` 进 `$SKILL_STUDIO_HOME/_trash/<id>/<skillName>`（可回收，不再污染技能库、同名可重建）。
 - **三个角色的模型设置只对审计员生效**：`host.createSession(cwd, role?)` 新增 role 参数，创建会话后读 `settings.roles[role]` 并调 `sessionController.selectModel({ sessionId, provider, model, reasoningEffort? })`；`ensureCreatorSession` 传 `'creator'`，`startRoundFor` 传 `'tester'`。未配置时仍跟随全局默认模型。

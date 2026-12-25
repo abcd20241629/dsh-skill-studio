@@ -179,8 +179,55 @@ test('createHost: llmOnce accumulates text-delta, uses default route, handles fa
   assert.equal(captured.reasoningEffort, 'high')
   assert.equal(captured.system, 's')
   assert.equal(captured.messages[0].role, 'user')
-  assert.equal(captured.maxTokens, 4000)
+  assert.equal(captured.maxTokens, 8192)
   await fs.rm(path.join(tmp, 'studio', 'settings.json'), { force: true })
+})
+
+test('createHost: llmOnce retries without reasoningEffort when the budget was spent on reasoning', async () => {
+  await fs.mkdir(path.join(tmp, 'studio'), { recursive: true })
+  await fs.writeFile(
+    path.join(tmp, 'studio', 'settings.json'),
+    JSON.stringify({ roles: { auditor: { provider: 'p', model: 'm', reasoningEffort: 'high' } } }),
+  )
+  const calls = []
+  const { ctx } = makeCtx({
+    llm: {
+      async *stream(options) {
+        calls.push(options)
+        if (options.reasoningEffort) {
+          yield { type: 'reasoning-delta', index: 0, text: '想'.repeat(50) }
+          yield { type: 'finish', reason: { kind: 'max-tokens' } }
+        } else {
+          yield { type: 'text-delta', index: 0, text: '{"verdicts":[]}' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }
+      },
+    },
+  })
+  const host = createHost(ctx)
+  const text = await host.llmOnce({ system: 's', prompt: 'p' })
+  assert.equal(text, '{"verdicts":[]}')
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].reasoningEffort, 'high')
+  assert.equal(calls[1].reasoningEffort, undefined)
+  await fs.rm(path.join(tmp, 'studio', 'settings.json'), { force: true })
+})
+
+test('createHost: llmOnce reports finish/reasoning diagnostics when no text ever arrives', async () => {
+  const { ctx } = makeCtx({
+    llm: {
+      async *stream() {
+        yield { type: 'reasoning-delta', index: 0, text: '想' }
+        yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 12 } }
+        yield { type: 'finish', reason: { kind: 'max-tokens' } }
+      },
+    },
+  })
+  const host = createHost(ctx)
+  await assert.rejects(
+    () => host.llmOnce({ system: 's', prompt: 'p' }),
+    (e) => e.code === 'llm-failed' && /max-tokens/.test(e.message),
+  )
 })
 
 test('createHost: createSession applies the selected role model', async () => {

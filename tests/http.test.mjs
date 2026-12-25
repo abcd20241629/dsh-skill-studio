@@ -195,6 +195,37 @@ test('create → creator message → auto round1 → prompt → transcript → a
   assert.equal(tr.value.live, true)
   assert.match(tr.value.text, /打个招呼/)
 
+  // tester brief embeds the round's frozen snapshot, not the live skill file
+  const brief = host.notices.find((n) => n.sessionId === round1.sessionId)
+  assert.ok(brief, 'tester brief injected when the round opened')
+  assert.match(brief.text, /加载者须知 v1/)
+  assert.match(brief.text, /先问候再列三条/)
+  assert.match(brief.text, /不要用 skill 工具加载/)
+
+  // live skill edited after round start → a session without the brief still gets the frozen v1 text
+  const originalSkill = '---\nname: http-demo\ndescription: 打招呼\n---\n\n# 打个招呼\n\n先问候再列三条。\n'
+  await fs.writeFile(path.join(skillsRoot, 'http-demo', 'SKILL.md'), '---\nname: http-demo\ndescription: x\n---\n\n# 第二版正文\n')
+  host.sessions.get(round1.sessionId).events = []
+  // pretend the session lost its brief (old session / inject unavailable): drop the remembered flag too
+  const studioFile = path.join(tmp, 'studio', 'projects', createdId, 'studio.json')
+  const doc = JSON.parse(await fs.readFile(studioFile, 'utf8'))
+  doc.rounds[0].noticeInjected = false
+  await fs.writeFile(studioFile, JSON.stringify(doc))
+  const originalInject = host.inject
+  host.inject = async () => false
+  try {
+    const again = await post('round/prompt', { id: createdId, text: '第三次' })
+    assert.equal(again.status, 200, JSON.stringify(again))
+  } finally {
+    host.inject = originalInject
+  }
+  const payload = host.sent.at(-1).text
+  assert.match(payload, /加载者须知 v1/)
+  assert.match(payload, /先问候再列三条/)
+  assert.doesNotMatch(payload, /第二版正文/)
+  assert.match(payload, /第三次$/)
+  await fs.writeFile(path.join(skillsRoot, 'http-demo', 'SKILL.md'), originalSkill)
+
   const accepted = await post('round/accept', { id: createdId })
   assert.equal(accepted.status, 200, JSON.stringify(accepted))
   assert.equal(accepted.value.report.round, 1)

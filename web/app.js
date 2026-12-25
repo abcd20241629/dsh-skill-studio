@@ -581,7 +581,8 @@ function renderTesterControls() {
   btn.disabled = false
   if (busy) {
     btn.disabled = true
-    btn.innerHTML = `<span class="spin" aria-hidden="true"></span>验收中…`
+    btn.innerHTML = `<span class="spin" aria-hidden="true"></span>审计员在判…`
+    btn.title = '审计员逐条判完后会通知创造者，可能要一两分钟'
   } else if ((p.currentVersion || 0) < 1) {
     btn.disabled = true
     btn.textContent = '等第一版出来'
