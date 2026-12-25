@@ -9,6 +9,7 @@ const S = {
   projects: [],
   currentId: null,
   settings: {},
+  defaultModel: null,
   project: null,
   report: null,
   lastReport: null,
@@ -122,6 +123,7 @@ async function init() {
     S.projects = st.projects || []
     S.currentId = st.currentId
     S.settings = st.settings || {}
+    S.defaultModel = st.defaultModel || null
     if (S.currentId && S.projects.some((p) => p.id === S.currentId)) {
       await loadProject(S.currentId)
     } else {
@@ -171,6 +173,7 @@ async function loadProject(id, { remember = true } = {}) {
   if (st) {
     S.projects = st.projects || []
     S.settings = st.settings || {}
+    S.defaultModel = st.defaultModel || null
   }
   renderHistoryLists()
 }
@@ -194,6 +197,7 @@ async function refreshProject({ keepView = false } = {}) {
   if (st) {
     S.projects = st.projects || []
     S.settings = st.settings || {}
+    S.defaultModel = st.defaultModel || null
   }
   renderHistoryLists()
 }
@@ -1121,17 +1125,22 @@ async function submitNewProject() {
 function openSettings() {
   const s = S.settings || {}
   const role = (key) => s.roles?.[key] || {}
+  const dm = S.defaultModel
+  const dmText = dm
+    ? `${dm.provider} / ${dm.model}${dm.reasoningEffort ? ' · ' + dm.reasoningEffort : ''}`
+    : '还没读到全局默认模型'
   const roleRow = (key, label) => `<div class="field"><label>${label} 模型（留空 = 跟随全局默认）</label>
     <div style="display:flex;gap:6px">
-      <input id="st-role-${key}-provider" placeholder="provider" value="${esc(role(key).provider || '')}" autocomplete="off">
-      <input id="st-role-${key}-model" placeholder="model" value="${esc(role(key).model || '')}" autocomplete="off">
+      <input id="st-role-${key}-provider" placeholder="provider，例如 workbuddy" value="${esc(role(key).provider || '')}" autocomplete="off">
+      <input id="st-role-${key}-model" placeholder="model，例如 deepseek-v4.1-flash" value="${esc(role(key).model || '')}" autocomplete="off">
     </div></div>`
-  const body = `<div class="field"><label for="st-gh-repo">GitHub 仓库目录（本地 clone 路径）</label><input id="st-gh-repo" value="${esc(s.github?.repoDir || '')}" placeholder="例如 D:\\my-skills-repo" autocomplete="off"></div>
-    <div class="field"><label><input id="st-gh-enabled" type="checkbox"${s.github?.enabled ? ' checked' : ''} style="width:auto;margin-right:6px">发布时同步到 GitHub</label></div>
+  const body = `<div class="modal-warn" style="background:var(--accent-soft);color:var(--ink)">当前全局默认模型：<b>${esc(dmText)}</b></div>
     ${roleRow('creator', '创造者')}
     ${roleRow('auditor', '审计员')}
-    ${roleRow('tester', '试验田')}`
-  openModal(modalShell('设置', '仓库地址、认证与三个角色的模型。', body,
+    ${roleRow('tester', '试验田')}
+    <div class="field"><label for="st-gh-repo">GitHub 仓库目录（本地 clone 路径）</label><input id="st-gh-repo" value="${esc(s.github?.repoDir || '')}" placeholder="例如 D:\\my-skills-repo" autocomplete="off"></div>
+    <div class="field"><label><input id="st-gh-enabled" type="checkbox"${s.github?.enabled ? ' checked' : ''} style="width:auto;margin-right:6px">发布时同步到 GitHub</label></div>`
+  openModal(modalShell('设置', '三个角色各自用哪个模型；留空就跟随全局默认。', body,
     '<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="settings-submit">保存</button>'))
 }
 
@@ -1287,6 +1296,7 @@ function bindEvents() {
     if (list) list.scrollIntoView({ block: 'start' })
   })
   $('#btn-settings').addEventListener('click', openSettings)
+  $('#btn-settings-top').addEventListener('click', openSettings)
   $('#file-new').addEventListener('click', openNewFile)
   $('#file-save').addEventListener('click', saveFile)
   $('#file-delete').addEventListener('click', deleteFile)
