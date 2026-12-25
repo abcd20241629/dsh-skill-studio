@@ -1122,26 +1122,67 @@ async function submitNewProject() {
   toast('工位建好了，对创造者说说你想做什么')
 }
 
-function openSettings() {
+function catalogHas(provider, model) {
+  const list = S.modelCatalog?.providers || []
+  return list.some((p) => p.id === provider && (p.models || []).some((m) => m.id === model))
+}
+
+function roleSelectOptions(current, defaultModel) {
+  const cur = current && current.provider && current.model ? current : null
+  const groups = (S.modelCatalog?.providers || [])
+    .map((p) => {
+      const opts = (p.models || [])
+        .map((m) => {
+          const isSel = cur && cur.provider === p.id && cur.model === m.id
+          return `<option value="${esc(JSON.stringify({ provider: p.id, model: m.id }))}"${isSel ? ' selected' : ''}>${esc(m.name && m.name !== m.id ? `${m.name} · ${m.id}` : m.id)}</option>`
+        })
+        .join('')
+      return opts ? `<optgroup label="${esc(p.name || p.id)}">${opts}</optgroup>` : ''
+    })
+    .join('')
+  const defLabel = defaultModel ? `跟随全局默认（${defaultModel.provider} / ${defaultModel.model}）` : '跟随全局默认'
+  const custom = cur && !catalogHas(cur.provider, cur.model)
+  return `<option value=""${!cur ? ' selected' : ''}>${esc(defLabel)}</option>${groups}<option value="__custom__"${custom ? ' selected' : ''}>自定义（手填 provider / model）</option>`
+}
+
+function renderSettingsModal() {
   const s = S.settings || {}
   const role = (key) => s.roles?.[key] || {}
   const dm = S.defaultModel
   const dmText = dm
     ? `${dm.provider} / ${dm.model}${dm.reasoningEffort ? ' · ' + dm.reasoningEffort : ''}`
     : '还没读到全局默认模型'
-  const roleRow = (key, label) => `<div class="field"><label>${label} 模型（留空 = 跟随全局默认）</label>
-    <div style="display:flex;gap:6px">
-      <input id="st-role-${key}-provider" placeholder="provider，例如 workbuddy" value="${esc(role(key).provider || '')}" autocomplete="off">
-      <input id="st-role-${key}-model" placeholder="model，例如 deepseek-v4.1-flash" value="${esc(role(key).model || '')}" autocomplete="off">
-    </div></div>`
+  const roleRow = (key, label) => {
+    const cur = role(key)
+    const custom = Boolean(cur.provider && cur.model && !catalogHas(cur.provider, cur.model))
+    return `<div class="field">
+      <label for="st-role-${key}-select">${label}</label>
+      <select id="st-role-${key}-select">${roleSelectOptions(cur, dm)}</select>
+      <div class="role-custom" id="st-role-${key}-custom"${custom ? '' : ' hidden'}>
+        <input id="st-role-${key}-provider" placeholder="provider" value="${esc(cur.provider || '')}" autocomplete="off">
+        <input id="st-role-${key}-model" placeholder="model" value="${esc(cur.model || '')}" autocomplete="off">
+      </div>
+    </div>`
+  }
   const body = `<div class="modal-warn" style="background:var(--accent-soft);color:var(--ink)">当前全局默认模型：<b>${esc(dmText)}</b></div>
     ${roleRow('creator', '创造者')}
     ${roleRow('auditor', '审计员')}
     ${roleRow('tester', '试验田')}
     <div class="field"><label for="st-gh-repo">GitHub 仓库目录（本地 clone 路径）</label><input id="st-gh-repo" value="${esc(s.github?.repoDir || '')}" placeholder="例如 D:\\my-skills-repo" autocomplete="off"></div>
     <div class="field"><label><input id="st-gh-enabled" type="checkbox"${s.github?.enabled ? ' checked' : ''} style="width:auto;margin-right:6px">发布时同步到 GitHub</label></div>`
-  openModal(modalShell('设置', '三个角色各自用哪个模型；留空就跟随全局默认。', body,
+  openModal(modalShell('设置', '三个角色各自用哪个模型；从可用清单里选，留空跟随全局。', body,
     '<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="settings-submit">保存</button>'))
+}
+
+async function openSettings() {
+  try {
+    const m = await api('models/list')
+    S.modelCatalog = { providers: m.providers || [] }
+    if (m.defaultModel) S.defaultModel = m.defaultModel
+  } catch {
+    S.modelCatalog = S.modelCatalog || { providers: [] }
+  }
+  renderSettingsModal()
 }
 
 async function submitSettings() {
@@ -1149,9 +1190,22 @@ async function submitSettings() {
   const enabled = Boolean($('#st-gh-enabled')?.checked)
   const roles = {}
   for (const key of ['creator', 'auditor', 'tester']) {
-    const provider = ($(`#st-role-${key}-provider`)?.value || '').trim()
-    const model = ($(`#st-role-${key}-model`)?.value || '').trim()
-    roles[key] = provider && model ? { provider, model } : null
+    const select = $(`#st-role-${key}-select`)
+    const value = select ? select.value : ''
+    if (value === '__custom__') {
+      const provider = ($(`#st-role-${key}-provider`)?.value || '').trim()
+      const model = ($(`#st-role-${key}-model`)?.value || '').trim()
+      roles[key] = provider && model ? { provider, model } : null
+    } else if (value) {
+      try {
+        const parsed = JSON.parse(value)
+        roles[key] = parsed && parsed.provider && parsed.model ? { provider: parsed.provider, model: parsed.model } : null
+      } catch {
+        roles[key] = null
+      }
+    } else {
+      roles[key] = null
+    }
   }
   const v = await api('settings/set', { github: { repoDir, enabled }, roles })
   S.settings = v.settings || S.settings
@@ -1333,6 +1387,13 @@ function bindEvents() {
   })
 
   document.addEventListener('click', onDocumentClick)
+  document.addEventListener('change', (e) => {
+    const t = e.target
+    if (!t || !t.id || !/^st-role-(creator|auditor|tester)-select$/.test(t.id)) return
+    const key = t.id.replace(/^st-role-/, '').replace(/-select$/, '')
+    const box = document.getElementById(`st-role-${key}-custom`)
+    if (box) box.hidden = t.value !== '__custom__'
+  })
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeModal()
   })
