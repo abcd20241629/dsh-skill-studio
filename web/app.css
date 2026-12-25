@@ -1,5 +1,6 @@
 /* skill 创造台 — iOS 暖光玻璃 × 圈点 */
 :root {
+  color-scheme: light;
   --bg: #f4f0ea;
   --surface: rgba(255, 255, 255, 0.78);
   --surface-solid: #ffffff;
@@ -1593,49 +1594,5 @@ details.tool-row .tool-result {
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1c1c1e;
-    --surface: rgba(44, 44, 46, 0.78);
-    --surface-solid: #2c2c2e;
-    --surface-2: #3a3a3c;
-    --ink: #f2f2f7;
-    --ink-2: #c4c4c9;
-    --ink-3: #a1a1a6;
-    --line: rgba(84, 84, 88, 0.55);
-    --line-strong: rgba(120, 120, 128, 0.6);
-    --accent: #4da3ff;
-    --accent-solid: #0a6fd8;
-    --accent-press: #0b7de8;
-    --accent-soft: rgba(10, 132, 255, 0.22);
-    --glow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
-    --glow-md: 0 3px 8px rgba(0, 0, 0, 0.4);
-    --glow-blue: 0 4px 10px rgba(0, 0, 0, 0.35);
-    --glow-teal: 0 4px 10px rgba(0, 0, 0, 0.35);
-    --user-bubble-text: #e8f1ff;
-    --ok: #30d158;
-    --warn: #ffb340;
-    --danger: #ff453a;
-    --seal: #e07a55;
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.4);
-    --shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.4), 0 22px 60px rgba(0, 0, 0, 0.5);
-  }
-  body::before {
-    opacity: 0.35;
-  }
-  .drawer,
-  .modal-card {
-    background: rgba(36, 36, 38, 0.94);
-    border-color: rgba(255, 255, 255, 0.08);
-  }
-  .topbar,
-  .panel-in {
-    border-color: rgba(255, 255, 255, 0.08);
-  }
-  .tbtn {
-    background: rgba(255, 255, 255, 0.08);
-  }
-  .tbtn:hover {
-    background: rgba(255, 255, 255, 0.14);
-  }
-}
+/* 固定暖色主题：设计师定的就是暖米白玻璃，不随系统暗色模式切成黑乎乎一团 */
+
