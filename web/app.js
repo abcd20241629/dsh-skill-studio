@@ -16,6 +16,8 @@ const S = {
   gate: null,
   creatorBlocks: [],
   creatorSeen: 0,
+  creatorError: null,
+  creatorStartedAt: null,
   roundBlocks: [],
   roundText: '',
   roundSeen: 0,
@@ -130,6 +132,12 @@ async function init() {
     clearProject()
   }
   setInterval(pollTrial, 2500)
+  setInterval(() => {
+    const el = document.getElementById('thinking-time')
+    if (el && S.busy.creator) {
+      el.textContent = `已等 ${Math.max(1, Math.round((Date.now() - (S.creatorStartedAt || Date.now())) / 1000))}s`
+    }
+  }, 1000)
 }
 
 async function loadProject(id, { remember = true } = {}) {
@@ -153,6 +161,7 @@ async function loadProject(id, { remember = true } = {}) {
   S.originalChanged = false
   S.files = { tree: [], path: null, content: '', saved: '' }
   S.drafts = { creator: '', tester: '' }
+  S.creatorError = null
   $('#creator-input').value = ''
   $('#tester-input').value = ''
   await refreshTranscripts()
@@ -437,8 +446,14 @@ function renderCreatorStream() {
     reportHtml = reportCardHtml(fresh, !S.report)
   }
   S.creatorSeen = blocks.length
+  const thinking = S.busy.creator
+    ? `<div class="msg assistant is-new"><div class="bubble assistant thinking"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>创造者在写…<span class="thinking-time" id="thinking-time"></span></div></div>`
+    : ''
+  const error = S.creatorError
+    ? `<div class="msg assistant is-new"><div class="bubble error">${esc(S.creatorError)}</div></div>`
+    : ''
   const empty = '<div class="chat-empty">说说你想做个什么 skill；创造者会写稿，并替它拟一套达标标准。</div>'
-  setStream(el, parts.join('') + reportHtml || empty)
+  setStream(el, parts.join('') + reportHtml + thinking + error || empty)
 }
 
 function renderTesterHead() {
@@ -555,6 +570,8 @@ async function sendCreator() {
   const text = (input.value || '').trim()
   if (!text) return
   S.busy.creator = true
+  S.creatorStartedAt = Date.now()
+  S.creatorError = null
   S.drafts.creator = ''
   input.value = ''
   autoGrow(input)
@@ -563,12 +580,16 @@ async function sendCreator() {
   renderCreatorStream()
   try {
     await api('creator/message', { id: S.project.id, text })
+    S.creatorError = null
     await refreshProject()
   } catch (err) {
-    toast(err.message, true)
+    S.creatorError = err instanceof Error ? err.message : String(err)
+    toast(S.creatorError, true)
   } finally {
     S.busy.creator = false
+    S.creatorStartedAt = null
     updateCreatorBusy()
+    renderCreatorStream()
     renderTesterControls()
     renderTopbar()
   }
