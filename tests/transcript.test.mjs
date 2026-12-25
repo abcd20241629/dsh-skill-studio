@@ -68,6 +68,24 @@ test('eventsToTranscript renders user/assistant/tool/turn lines with seq prefix'
   assert.equal(firstUserText(events), '帮我打个招呼')
 })
 
+test('eventsToTranscript clips injected context so a skill catalog cannot flood the audit', () => {
+  const huge = {
+    type: 'user/message',
+    seq: 9,
+    time: 9,
+    data: {
+      id: 'm9',
+      role: 'user',
+      source: { kind: 'skill-catalog' },
+      content: [{ type: 'text', text: '目录'.repeat(5000) }],
+    },
+  }
+  const text = eventsToTranscript([huge])
+  assert.ok(text.includes('skill-catalog'))
+  assert.ok(text.length < 400, `injected line should be clipped, got ${text.length}`)
+  assert.match(text, /截断/)
+})
+
 test('tolerates malformed events and empty input', () => {
   assert.equal(eventsToTranscript([]), '')
   assert.equal(eventsToTranscript(null), '')

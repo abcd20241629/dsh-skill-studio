@@ -449,6 +449,113 @@ test('creator and tester sessions are created with their role', async () => {
   assert.ok(roles.includes('tester'))
 })
 
+test('round/from-version restores an old version as a new version and opens a new round', async () => {
+  const created = await post('project/create', { skillName: 'version-demo', displayName: 'V' })
+  const id = created.value.project.id
+  await fs.writeFile(path.join(skillsRoot, 'version-demo', 'SKILL.md'), '---\nname: version-demo\ndescription: v1\n---\nV1\n')
+  const sync1 = await post('project/sync', { id })
+  assert.equal(sync1.value.project.currentVersion, 1)
+  await fs.writeFile(path.join(skillsRoot, 'version-demo', 'SKILL.md'), '---\nname: version-demo\ndescription: v2\n---\nV2\n')
+  const sync2 = await post('project/sync', { id })
+  assert.equal(sync2.value.project.currentVersion, 2)
+
+  const r = await post('round/from-version', { id, version: 1 })
+  assert.equal(r.status, 200, JSON.stringify(r))
+  assert.equal(r.value.restoredFromVersion, 1)
+  assert.equal(r.value.version.n, 3)
+  assert.equal(r.value.round.version, 3)
+  const text = await fs.readFile(path.join(skillsRoot, 'version-demo', 'SKILL.md'), 'utf8')
+  assert.match(text, /V1/)
+
+  const bad = await post('round/from-version', { id, version: 99 })
+  assert.equal(bad.status, 400)
+  assert.equal(bad.code, 'no-version')
+  await post('project/delete', { id })
+})
+
+test('project/variant shelves the original, creates a new-named draft, publish coexist restores it', async () => {
+  await fs.mkdir(path.join(skillsRoot, 'origin-skill'), { recursive: true })
+  await fs.writeFile(path.join(skillsRoot, 'origin-skill', 'SKILL.md'), '---\nname: origin-skill\ndescription: orig\n---\nbody\n')
+  const imp = await post('project/import', { skillName: 'origin-skill' })
+  assert.equal(imp.status, 200, JSON.stringify(imp))
+  const id = imp.value.project.id
+
+  const v = await post('project/variant', { id, newName: 'origin-skill-v2' })
+  assert.equal(v.status, 200, JSON.stringify(v))
+  assert.equal(v.value.project.skillName, 'origin-skill-v2')
+  assert.equal(v.value.project.origin.movedOut, true)
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'origin-skill')), (e) => e.code === 'ENOENT')
+  assert.ok((await fs.stat(path.join(v.value.archivedTo, 'SKILL.md'))).isFile())
+  assert.ok((await fs.stat(path.join(skillsRoot, 'origin-skill-v2', 'SKILL.md'))).isFile())
+
+  const again = await post('project/variant', { id, newName: 'another-name' })
+  assert.equal(again.status, 400)
+
+  // variant must pick a mode when publishing
+  const noMode = await post('publish', { id })
+  assert.equal(noMode.status, 400)
+
+  const pub = await post('publish', { id, mode: 'coexist' })
+  assert.equal(pub.status, 200, JSON.stringify(pub))
+  assert.equal(pub.value.project.status, 'published')
+  assert.equal(pub.value.project.origin.movedOut, false)
+  assert.ok((await fs.stat(path.join(skillsRoot, 'origin-skill', 'SKILL.md'))).isFile())
+  assert.ok((await fs.stat(path.join(skillsRoot, 'origin-skill-v2', 'SKILL.md'))).isFile())
+})
+
+test('publish replace lets the variant take over the original name', async () => {
+  await fs.mkdir(path.join(skillsRoot, 'origin-two'), { recursive: true })
+  await fs.writeFile(path.join(skillsRoot, 'origin-two', 'SKILL.md'), '---\nname: origin-two\ndescription: orig2\n---\nbody2\n')
+  const imp = await post('project/import', { skillName: 'origin-two' })
+  const id = imp.value.project.id
+  const v = await post('project/variant', { id, newName: 'origin-two-var' })
+  assert.equal(v.status, 200, JSON.stringify(v))
+
+  const preview = await post('publish/preview', { id, mode: 'replace' })
+  assert.equal(preview.status, 200, JSON.stringify(preview))
+  assert.equal(preview.value.fields.skillName, 'origin-two')
+  assert.deepEqual(preview.value.variant.modes, ['replace', 'coexist'])
+
+  const pub = await post('publish', { id, mode: 'replace' })
+  assert.equal(pub.status, 200, JSON.stringify(pub))
+  assert.equal(pub.value.project.skillName, 'origin-two')
+  assert.ok((await fs.stat(path.join(skillsRoot, 'origin-two', 'SKILL.md'))).isFile())
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'origin-two-var')), (e) => e.code === 'ENOENT')
+  const archived = path.join(tmp, 'studio', 'archive', id, 'origin-two', 'SKILL.md')
+  assert.ok((await fs.stat(archived)).isFile())
+})
+
+test('deleting a variant draft restores the original into the library', async () => {
+  await fs.mkdir(path.join(skillsRoot, 'origin-three'), { recursive: true })
+  await fs.writeFile(path.join(skillsRoot, 'origin-three', 'SKILL.md'), '---\nname: origin-three\ndescription: orig3\n---\nbody3\n')
+  const imp = await post('project/import', { skillName: 'origin-three' })
+  const id = imp.value.project.id
+  const v = await post('project/variant', { id, newName: 'origin-three-var' })
+  assert.equal(v.status, 200, JSON.stringify(v))
+  const del = await post('project/delete', { id })
+  assert.equal(del.status, 200, JSON.stringify(del))
+  assert.ok((await fs.stat(path.join(skillsRoot, 'origin-three', 'SKILL.md'))).isFile())
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'origin-three-var')), (e) => e.code === 'ENOENT')
+})
+
+test('project/original-status flags a tampered original and restore-original puts it back', async () => {
+  await fs.mkdir(path.join(skillsRoot, 'origin-four'), { recursive: true })
+  await fs.writeFile(path.join(skillsRoot, 'origin-four', 'SKILL.md'), '---\nname: origin-four\ndescription: orig4\n---\nbody4\n')
+  const imp = await post('project/import', { skillName: 'origin-four' })
+  assert.equal(imp.status, 200, JSON.stringify(imp))
+  const id = imp.value.project.id
+  const before = await post('project/original-status', { id })
+  assert.equal(before.value.applicable, true)
+  assert.equal(before.value.changed, false)
+  await fs.writeFile(path.join(skillsRoot, 'origin-four', 'SKILL.md'), 'tampered')
+  const after = await post('project/original-status', { id })
+  assert.equal(after.value.changed, true)
+  const restored = await post('project/restore-original', { id })
+  assert.equal(restored.status, 200, JSON.stringify(restored))
+  const text = await fs.readFile(path.join(skillsRoot, 'origin-four', 'SKILL.md'), 'utf8')
+  assert.match(text, /body4/)
+})
+
 test('server cleanup', async () => {
   await new Promise((resolve) => server.close(resolve))
   await fs.rm(tmp, { recursive: true, force: true })
