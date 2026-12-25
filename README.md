@@ -69,9 +69,13 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 | `project/create` | `{ displayName, description, skillName? }` | 新建草稿：在 `$DSH_HOME/skills/<skillName>` 建目录、建创造者会话并注入「创造者须知」 |
 | `project/import` | `{ skillName, displayName?, newName?, description? }` | 本机用户目录里的 skill：引入工位（快照 v1，by=import，原目录原地编辑）；内置/插件只读 skill：把正文复制成新的可写草稿（默认名 `<skillName>-copy`，可用 `newName` 指定），原版不动 |
 | `project/current` | `{ id }` | 记住当前项目 |
-| `project/delete` | `{ id }` | 删除草稿项目（只允许非 published）。`origin.type === 'new'` 的草稿会把它在技能库里的**目录一起移进 `$SKILL_STUDIO_HOME/_trash/<id>/`**，之后同名可以重建；`existing`（导入的现成 skill）只删项目数据，不动原目录 |
+| `project/delete` | `{ id }` | 删除草稿项目（只允许非 published）。`origin.type === 'new'` 的草稿会把它在技能库里的**目录一起移进 `$SKILL_STUDIO_HOME/_trash/<id>/`**，之后同名可以重建；`existing`（导入的现成 skill）只删项目数据，不动原目录；变种草稿删除时变种目录进 `_trash`、原版从 `archive/<id>/` 挪回技能库 |
 | `project/get` | `{ id }` | `{ project, report, score, gate, standard }` |
 | `project/sync` | `{ id }` | 拉 standard.json 回来 + 变化则记新版本（by=creator） |
+| `project/variant` | `{ id, newName?, displayName? }` | 体检后做变种：原版目录从技能库挪进 `archive/<id>/<原版名>`；按当前版本快照写一份新名字的草稿进技能库；`origin.movedOut=true`；通知创造者继续在新目录做 |
+| `project/original-status` | `{ id }` | 体检中原版是否被改动：`{ applicable, changed, originalName }`（当前文件 hash 与 v1 快照不一致即 changed） |
+| `project/restore-original` | `{ id }` | 用体检前的底（by=import 的那一版）还原原版目录 |
+| `round/from-version` | `{ id, version }` | 「拿这版重开试验」：作废当前 open 轮 → 把 vN 快照写回技能目录（记成新版本）→ 开新轮 |
 | `creator/message` | `{ id, text }` | 发消息给创造者，等回复；前后做 sync；第一次出现 v1 自动开第 1 轮 |
 | `creator/notify` | `{ id, text }` | 同 message（语义上是系统通知），不自动开轮 |
 | `round/start` | `{ id }` | 有 open 轮次则返回它，否则开新轮（需要 currentVersion≥1） |
@@ -86,8 +90,8 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 | `file/delete` | `{ id, path }` | 删文件 → 记新版本 → 通知创造者 |
 | `file/write` | `{ id, path, content }` | 写文件但不记版本、不通知（下一次 sync 记版本） |
 | `inventory/list` | `{}` | 本机技能清单（用户目录可写 + host `ctx.skills.list()` 补的非用户只读条目） |
-| `publish/preview` | `{ id, skillName?, description? }` | 返回 `{ gate, nameConflict, fields, version, status, publishedVersion }` |
-| `publish` | `{ id, skillName?, description? }` | 改 SKILL.md frontmatter 的 name/description → 标 published → 同步 GitHub（未配置返回 unconfigured） |
+| `publish/preview` | `{ id, skillName?, description?, mode? }` | 返回 `{ gate, nameConflict, fields, version, status, publishedVersion, variant }`；变种时 `variant = { originalName, modes: ['replace','coexist'] }`，`mode=replace` 时 fields.skillName 是原版名 |
+| `publish` | `{ id, skillName?, description?, mode? }` | 改 SKILL.md frontmatter 的 name/description → 标 published → 同步 GitHub（未配置返回 unconfigured）。变种必须传 `mode`：`replace` = 变种接管原版名字、原版留在存放区；`coexist` = 原版从存放区挪回技能库、变种保留新名字 |
 | `settings/get` | `{}` | 设置（github、roles、currentId） |
 | `settings/set` | `{ github?, roles? }` | 改设置 |
 
@@ -163,6 +167,8 @@ node scripts/studio.mjs publish '{"id":"st-xxxx","description":"一句话描述"
 - **删草稿的死结**：`project/delete` 只删 `projects/<id>`，studio 新建的草稿目录仍留在技能库，导致同名重建报 `name-taken`。现改为：`origin.type === 'new'` 的草稿在删除时把技能目录 `rename` 进 `$SKILL_STUDIO_HOME/_trash/<id>/<skillName>`（可回收，不再污染技能库、同名可重建）。
 - **三个角色的模型设置只对审计员生效**：`host.createSession(cwd, role?)` 新增 role 参数，创建会话后读 `settings.roles[role]` 并调 `sessionController.selectModel({ sessionId, provider, model, reasoningEffort? })`；`ensureCreatorSession` 传 `'creator'`，`startRoundFor` 传 `'tester'`。未配置时仍跟随全局默认模型。
 - **只读 builtin 列得出却导不进**：`project/import` 在用户技能目录找不到时，回查 `host.listSkills()`，再用新增的 `host.readSkill(name)`（`ctx.skills.get(name, {})`）取正文；`setFrontmatterField` 重写 name/description 后写进新的可写目录（默认 `<skillName>-copy`，可用 `newName` 改名）。项目 `origin.type` 记 `new`、`originalName` 记来源名，删除时连同副本目录一起进 `_trash`。
+- **转录里注入内容过长**：`eventsToTranscript` 把注入型 user/message（AGENTS.md、skill catalog、时间上下文等）裁剪到 200 字并标「截断」，真用户消息、assistant 消息、工具调用/结果不裁剪。
+- **补上的功能**：`project/variant`（原版挪出到旧版存放区、变种新名字进技能库）、`publish` 变种 `mode: replace | coexist`、`round/from-version`（拿这版重开试验）、`project/original-status` + `project/restore-original`（体检中原版被动过的提示与还原）、变种草稿删除时还原原版。
 
 ## 本阶段未做（留给后续 / 队长）
 
