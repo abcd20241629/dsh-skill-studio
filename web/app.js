@@ -390,6 +390,10 @@ function blockHtml(b, isNew, opts = {}) {
     return `<div class="msg assistant${isNew ? ' is-new' : ''}"><div class="bubble assistant">${esc(b.text)}${extra}</div></div>`
   }
   if (b.kind === 'tool') {
+    if (b.name === 'ask_user_question' && !b.done) {
+      const card = askQuestionHtml(b, opts)
+      if (card) return card
+    }
     const args = String(b.args || '').replace(/\s+/g, ' ').slice(0, 140)
     const state = b.failed
       ? '<span class="tool-state fail">失败</span>'
@@ -403,6 +407,16 @@ function blockHtml(b, isNew, opts = {}) {
       <span class="tool-args">${esc(args)}</span>${state}</summary>${result}</details>`
   }
   return ''
+}
+
+/** A pending ask_user_question tool call: this studio can't answer DSH's question UI, so it blocks. */
+function askQuestionHtml(b, opts = {}) {
+  const who = opts.who === 'tester' ? '试验田' : '创造者'
+  return `<div class="q-card q-card-blocked">
+    <div class="q-title">${who}调用了 ask_user_question，工位接不住这个提问</div>
+    <div class="q-text">这一回合会一直等下去。点下面按钮停掉它，再让${who}用普通文字把问题问出来。</div>
+    <div class="q-actions"><button class="tbtn primary small" type="button" data-action="stop-creator">停止这一回合</button></div>
+  </div>`
 }
 
 function reportCardHtml(fresh, stale = false) {
@@ -466,6 +480,11 @@ function setStream(el, html) {
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 100
   el.innerHTML = html
   if (nearBottom) el.scrollTop = el.scrollHeight
+}
+
+function scrollStreamBottom(id) {
+  const el = document.getElementById(id)
+  if (el) el.scrollTop = el.scrollHeight
 }
 
 function renderCreatorStream() {
@@ -538,7 +557,7 @@ function renderTesterStream() {
   const p = S.project
   let html = ''
   if (blocks.length > 0) {
-    html = blocks.map((b, i) => blockHtml(b, i >= S.roundSeen)).join('')
+    html = blocks.map((b, i) => blockHtml(b, i >= S.roundSeen, { who: 'tester', idx: i })).join('')
   } else if (S.roundText) {
     html = `<pre class="transcript-text">${esc(S.roundText)}</pre>`
   } else if (!p || (p.currentVersion || 0) < 1) {
@@ -615,6 +634,7 @@ async function sendCreator() {
     autoGrow(input)
     S.creatorBlocks = [...S.creatorBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
     renderCreatorStream()
+    scrollStreamBottom('creator-stream')
     try {
       await api('creator/steer', { id: S.project.id, text })
       toast('已插话')
@@ -633,6 +653,7 @@ async function sendCreator() {
   updateCreatorBusy()
   S.creatorBlocks = [...S.creatorBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
   renderCreatorStream()
+  scrollStreamBottom('creator-stream')
   try {
     await api('creator/message', { id: S.project.id, text })
     S.creatorError = null
@@ -685,6 +706,7 @@ async function sendTester() {
     S.roundBlocks = [...S.roundBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
     S.roundSeen = S.roundBlocks.length
     renderTesterStream()
+    scrollStreamBottom('tester-stream')
   } catch (err) {
     toast(err.message, true)
   }
@@ -707,6 +729,55 @@ async function sendSnippetToTester(key) {
     S.roundSeen = S.roundBlocks.length
     renderTesterStream()
     toast('已发到试验田')
+  } catch (err) {
+    toast(err.message, true)
+  }
+}
+
+/** Submit answers for an inline ask_user_question card. */
+async function submitAnswers(el) {
+  if (!S.project) return
+  const card = el.closest('.q-card')
+  if (!card || card.classList.contains('is-answered')) return
+  const callId = card.getAttribute('data-call-id') || ''
+  const scope = card.getAttribute('data-scope') || 'creator'
+  if (!callId) {
+    toast('这个提问没有 callId，答不了', true)
+    return
+  }
+  const blocks = Array.from(card.querySelectorAll('.q-block'))
+  const answers = []
+  for (const block of blocks) {
+    const id = block.getAttribute('data-qid') || ''
+    const input = block.querySelector('.q-input')
+    const value = (input?.value || '').trim()
+    if (!value) {
+      toast('先把每个问题都答一下', true)
+      if (input) input.focus()
+      return
+    }
+    let labels = []
+    try {
+      labels = JSON.parse(block.getAttribute('data-labels') || '[]')
+    } catch {
+      labels = []
+    }
+    const item = { id, selected: [] }
+    if (Array.isArray(labels) && labels.includes(value)) item.selected = [value]
+    else item.custom = value
+    answers.push(item)
+  }
+  try {
+    const route = scope === 'round' ? 'round/answer' : 'creator/answer'
+    const v = await api(route, { id: S.project.id, callId, answers })
+    if (v.accepted === false) {
+      toast('这个提问已经失效了', true)
+      return
+    }
+    card.classList.add('is-answered')
+    el.disabled = true
+    el.textContent = '已提交'
+    toast('答案已提交')
   } catch (err) {
     toast(err.message, true)
   }
@@ -1587,6 +1658,21 @@ async function onDocumentClick(e) {
         break
       case 'send-tester':
         await sendSnippetToTester(el.getAttribute('data-snippet'))
+        break
+      case 'pick-option': {
+        const block = el.closest('.q-block')
+        if (block) {
+          const input = block.querySelector('.q-input')
+          if (input) input.value = el.getAttribute('data-label') || ''
+          block.querySelectorAll('.q-opt').forEach((btn) => btn.classList.toggle('is-on', btn === el))
+        }
+        break
+      }
+      case 'submit-answers':
+        await submitAnswers(el)
+        break
+      case 'stop-creator':
+        await stopCreator()
         break
       default:
         break
