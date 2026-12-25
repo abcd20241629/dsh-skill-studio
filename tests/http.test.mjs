@@ -55,11 +55,13 @@ function makeFakeHost() {
     sent,
     prompts,
     llmCalls,
+    created: [],
     setOnPrompt(fn) {
       onPrompt = fn
     },
-    async createSession(cwd) {
+    async createSession(cwd, role) {
       const id = `sess-${++counter}`
+      host.created.push({ id, cwd, role })
       sessions.set(id, { id, cwd, events: [] })
       return id
     },
@@ -97,6 +99,10 @@ function makeFakeHost() {
     },
     async listSkills() {
       return [{ name: 'bundled-x', description: '内置技能', source: 'bundled' }]
+    },
+    async readSkill(name) {
+      if (name !== 'bundled-x') return null
+      return { name: 'bundled-x', description: '内置技能', content: '# 内置技能正文\n\n照做。' }
     },
   }
   return host
@@ -396,6 +402,51 @@ test('inventory/list merges local skills and host extras', async () => {
   assert.ok(names.includes('bundled-x'))
   assert.equal(list.value.skills.find((s) => s.name === 'bundled-x').writable, false)
   assert.equal(list.value.skills.find((s) => s.name === 'http-demo').writable, true)
+})
+
+test('project/delete moves a studio-created draft out of the skill library so the name can be reused', async () => {
+  const created = await post('project/create', { skillName: 'trash-me', displayName: 'Trash' })
+  assert.equal(created.status, 200, JSON.stringify(created))
+  const id = created.value.project.id
+  await fs.writeFile(path.join(skillsRoot, 'trash-me', 'SKILL.md'), '---\nname: trash-me\ndescription: d\n---\n')
+  assert.ok((await fs.stat(path.join(skillsRoot, 'trash-me'))).isDirectory())
+
+  const del = await post('project/delete', { id })
+  assert.equal(del.status, 200, JSON.stringify(del))
+  assert.ok(del.value.trashedTo)
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'trash-me')), (e) => e.code === 'ENOENT')
+  assert.ok((await fs.stat(path.join(del.value.trashedTo, 'SKILL.md'))).isFile())
+
+  const again = await post('project/create', { skillName: 'trash-me', displayName: 'Trash again' })
+  assert.equal(again.status, 200, JSON.stringify(again))
+  // cleanup the second draft too
+  await post('project/delete', { id: again.value.project.id })
+})
+
+test('project/import copies a read-only bundled skill into a new writable draft', async () => {
+  const imported = await post('project/import', { skillName: 'bundled-x' })
+  assert.equal(imported.status, 200, JSON.stringify(imported))
+  const project = imported.value.project
+  assert.equal(project.skillName, 'bundled-x-copy')
+  assert.equal(project.origin.type, 'new')
+  assert.equal(project.origin.originalName, 'bundled-x')
+  assert.equal(project.currentVersion, 1)
+  assert.equal(imported.value.copiedFrom, 'bundled-x')
+  const text = await fs.readFile(path.join(skillsRoot, 'bundled-x-copy', 'SKILL.md'), 'utf8')
+  assert.match(text, /name: bundled-x-copy/)
+  assert.match(text, /内置技能正文/)
+
+  // a custom new name also works
+  const custom = await post('project/import', { skillName: 'bundled-x', newName: 'bundled-renamed' })
+  assert.equal(custom.status, 200, JSON.stringify(custom))
+  assert.equal(custom.value.project.skillName, 'bundled-renamed')
+  assert.ok((await fs.stat(path.join(skillsRoot, 'bundled-renamed', 'SKILL.md'))).isFile())
+})
+
+test('creator and tester sessions are created with their role', async () => {
+  const roles = host.created.map((entry) => entry.role).filter(Boolean)
+  assert.ok(roles.includes('creator'))
+  assert.ok(roles.includes('tester'))
 })
 
 test('server cleanup', async () => {

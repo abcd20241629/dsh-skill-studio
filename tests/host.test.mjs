@@ -17,6 +17,7 @@ function textBlock(text) {
 function makeCtx(overrides = {}) {
   const prompts = []
   const injected = []
+  const selectedModels = []
   const records = new Map()
   const live = new Map()
   const liveAgents = new Map()
@@ -53,6 +54,10 @@ function makeCtx(overrides = {}) {
         data: { message: { role: 'assistant', content: textBlock(`回声:${req.content[0].text}`) } },
       })
       return { accepted: true }
+    },
+    async selectModel(request) {
+      selectedModels.push(request)
+      return { selected: { provider: request.provider, model: request.model } }
     },
     async inspect(sessionId) {
       if (records.has(sessionId)) throw new Error('inspect should not be used for live sessions')
@@ -101,7 +106,7 @@ function makeCtx(overrides = {}) {
       return overrides[name] !== undefined ? overrides[name] : services[name]
     },
   }
-  return { ctx, prompts, injected, records, services }
+  return { ctx, prompts, injected, selectedModels, records, services }
 }
 
 test('createHost: createSession / prompt returns last assistant text / inject / readEvents', async () => {
@@ -176,6 +181,51 @@ test('createHost: llmOnce accumulates text-delta, uses default route, handles fa
   assert.equal(captured.messages[0].role, 'user')
   assert.equal(captured.maxTokens, 4000)
   await fs.rm(path.join(tmp, 'studio', 'settings.json'), { force: true })
+})
+
+test('createHost: createSession applies the selected role model', async () => {
+  await fs.mkdir(path.join(tmp, 'studio'), { recursive: true })
+  await fs.writeFile(
+    path.join(tmp, 'studio', 'settings.json'),
+    JSON.stringify({
+      roles: {
+        creator: { provider: 'p-creator', model: 'm-creator', reasoningEffort: 'high' },
+        tester: { provider: 'p-tester', model: 'm-tester' },
+      },
+    }),
+  )
+  const { ctx, selectedModels } = makeCtx()
+  const host = createHost(ctx)
+
+  await host.createSession('/tmp/w', 'creator')
+  await host.createSession('/tmp/w', 'tester')
+  await host.createSession('/tmp/w')
+
+  assert.equal(selectedModels.length, 2)
+  assert.equal(selectedModels[0].provider, 'p-creator')
+  assert.equal(selectedModels[0].model, 'm-creator')
+  assert.equal(selectedModels[0].reasoningEffort, 'high')
+  assert.equal(selectedModels[1].provider, 'p-tester')
+  assert.equal(selectedModels[1].model, 'm-tester')
+  await fs.rm(path.join(tmp, 'studio', 'settings.json'), { force: true })
+})
+
+test('createHost: readSkill reads a definition by name and tolerates absence', async () => {
+  const { ctx } = makeCtx({
+    skills: {
+      async list() {
+        return []
+      },
+      async get(name) {
+        if (name !== 'bundled-a') return undefined
+        return { name: 'bundled-a', description: 'A', content: '# A\nbody' }
+      },
+    },
+  })
+  const host = createHost(ctx)
+  const def = await host.readSkill('bundled-a')
+  assert.deepEqual(def, { name: 'bundled-a', description: 'A', content: '# A\nbody' })
+  assert.equal(await host.readSkill('nope'), null)
 })
 
 test('createHost: listSkills maps summaries, missing service → []', async () => {
