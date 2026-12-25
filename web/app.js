@@ -507,7 +507,17 @@ function renderCreatorStream() {
     ? `<div class="msg assistant is-new"><div class="bubble error">${esc(S.creatorError)}</div></div>`
     : ''
   const empty = '<div class="chat-empty">说说你想做个什么 skill；创造者会先问清用途、触发场景和验收期望，再动笔。</div>'
-  setStream(el, parts.join('') + reportHtml + thinking + error || empty)
+  // The report lands in the middle of the stream: creator work before it, the
+  // creator's reaction to the report after it. Splice it in by timestamp so
+  // the reply is not hidden above the card.
+  const reportAt = shownReport ? Date.parse(shownReport.createdAt || '') : NaN
+  let insertAt = parts.length
+  if (reportHtml && Number.isFinite(reportAt)) {
+    const idx = blocks.findIndex((b) => Number.isFinite(b.time) && b.time > reportAt)
+    if (idx >= 0) insertAt = idx
+  }
+  if (reportHtml) parts.splice(insertAt, 0, reportHtml)
+  setStream(el, parts.join('') + thinking + error || empty)
 }
 
 function renderTesterHead() {
