@@ -1729,3 +1729,227 @@ details.tool-row { background: transparent; border: 0; border-bottom: 1px solid 
 .q-card.is-answered .q-input {
   pointer-events: none;
 }
+
+/* ── v2: 自动循环状态 / case 分数卡 / 人工打分 / 记忆管理 ── */
+.loop-pill {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.55);
+}
+.loop-pill.on {
+  color: var(--accent);
+  border-color: rgba(10, 111, 216, 0.35);
+  background: var(--accent-soft);
+}
+.cp-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--warn);
+  border: 1px solid rgba(138, 82, 0, 0.28);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.score-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.62);
+  padding: 10px 12px;
+}
+.score-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.score-case {
+  font-weight: 600;
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+.score-meta {
+  color: var(--ink-3);
+}
+.score-body {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sc-agent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sc-row {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.sc-row summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.sc-row summary::-webkit-details-marker {
+  display: none;
+}
+.sc-row .id,
+.sc-human-row .id {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.sc-row .mark {
+  width: 14px;
+  text-align: center;
+  font-weight: 700;
+}
+.sc-row .mark.pass,
+.sc-human-row .mark.pass {
+  color: var(--ok);
+}
+.sc-row .mark.fail,
+.sc-human-row .mark.fail {
+  color: var(--danger);
+}
+.sc-row .mark.unknown {
+  color: var(--warn);
+}
+.sc-evidence {
+  margin-left: 20px;
+  padding: 4px 8px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.sc-human {
+  border-top: 1px dashed var(--line-strong);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sc-human-row {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.sc-human-row.pending {
+  border: 1px solid rgba(138, 82, 0, 0.25);
+  background: rgba(255, 244, 226, 0.55);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.sc-human-row .mark {
+  display: inline-block;
+  min-width: 30px;
+}
+.sc-human-row .mark.pending {
+  color: var(--warn);
+}
+.sc-human-title {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.sc-human-actions {
+  display: flex;
+  gap: 6px;
+  margin: 5px 0 4px;
+}
+.sc-reason-input {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 5px 7px;
+  font-size: 12px;
+  background: var(--surface-solid);
+  resize: vertical;
+  outline: none;
+  font-family: inherit;
+}
+.sc-reason-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.sc-reason {
+  margin: 2px 0 0 34px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+.sc-notes {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  border-top: 1px dashed var(--line);
+  padding-top: 5px;
+}
+.settings-memory {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.mem-title {
+  font-size: 13px;
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+.mem-group + .mem-group {
+  margin-top: 10px;
+}
+.mem-head {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-bottom: 4px;
+}
+.mem-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 160px;
+  overflow: auto;
+}
+.mem-item {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ink);
+}
+.mem-text {
+  flex: 1;
+  line-height: 1.5;
+}
+.mem-empty {
+  font-size: 12px;
+  color: var(--ink-3);
+  padding: 4px 0;
+}
+.mem-add {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.mem-add input {
+  flex: 1;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-size: 12px;
+  background: var(--surface-solid);
+  outline: none;
+}
+.mem-add input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}

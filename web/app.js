@@ -25,9 +25,12 @@ const S = {
   roundText: '',
   roundSeen: 0,
   viewRound: null,
+  v2: null,
+  memory: { global: [], project: [] },
+  scoreDrafts: {},
   standardOpen: false,
   originalChanged: false,
-  busy: { creator: false, accept: false, round: false, file: false, publish: false },
+  busy: { creator: false, accept: false, round: false, trial: false, file: false, publish: false },
   drafts: { creator: '', tester: '' },
   files: { tree: [], path: null, content: '', saved: '' },
   inventory: [],
@@ -107,8 +110,12 @@ function findRound(project, n) {
 function currentStep() {
   const p = S.project
   if (!p) return ''
-  if (S.busy.accept) return '判'
+  if (S.busy.accept || S.busy.trial) return '判'
   if ((p.currentVersion || 0) < 1) return '写'
+  const v2 = S.v2
+  if (v2?.loop?.state === 'waiting_human') return '判'
+  const view = v2?.view
+  if (view) return view.total > 0 && view.passed === view.total ? '发' : '改'
   if (openRoundOf(p)) return '试'
   if (S.report && S.score?.aligned) {
     return S.score.total > 0 && S.score.passed === S.score.total ? '发' : '改'
@@ -164,6 +171,8 @@ async function loadProject(id, { remember = true } = {}) {
   const open = openRoundOf(S.project)
   const latest = latestRoundOf(S.project)
   S.viewRound = (open ?? latest)?.n ?? null
+  S.v2 = await api('overview/get', { id }).catch(() => null)
+  S.viewRound = S.v2?.trial?.n ?? S.viewRound
   S.creatorSeen = 0
   S.roundSeen = 0
   S.reportSeenKey = null
@@ -195,10 +204,11 @@ async function refreshProject({ keepView = false } = {}) {
   S.versionLabels = v.versionLabels || {}
   S.score = v.score
   S.gate = v.gate
+  S.v2 = await api('overview/get', { id: S.project.id }).catch(() => null)
   if (!keepView) {
     const open = openRoundOf(S.project)
     const latest = latestRoundOf(S.project)
-    S.viewRound = (open ?? latest)?.n ?? null
+    S.viewRound = S.v2?.trial?.n ?? (open ?? latest)?.n ?? null
   }
   await refreshTranscripts()
   renderAll()
@@ -217,7 +227,7 @@ async function refreshTranscripts() {
   const c = await api('creator/transcript', { id }).catch(() => null)
   if (c) S.creatorBlocks = c.blocks || []
   if (S.viewRound != null) {
-    const b = await api('round/blocks', { id, round: S.viewRound }).catch(() => null)
+    const b = await api('trial/blocks', { id, trial: S.viewRound }).catch(() => null)
     if (b) {
       S.roundBlocks = b.blocks || []
       S.roundText = b.text || ''
@@ -287,10 +297,19 @@ function renderTopbar() {
       ? `<span class="pill blue">已发布 ${vlab(p.publishedVersion ?? p.currentVersion)}</span>`
       : '<span>草稿中</span>')
     meta.push('<span class="sep">·</span>')
-    if (S.score?.aligned) {
+    const v2view = S.v2?.view
+    if (v2view) {
+      meta.push(`<button class="meta-btn" type="button" data-action="scroll-report" title="最近一次交卷的通过数">${v2view.passed}/${v2view.total}</button>`)
+    } else if (S.score?.aligned) {
       meta.push(`<button class="meta-btn" type="button" data-action="scroll-report" title="最近一份验收报告">${S.score.passed}/${S.score.total}</button>`)
     } else {
       meta.push('<span>还没试过</span>')
+    }
+    const loopState = S.v2?.loop?.state
+    const loopLabel = { running: '自动循环中', waiting_human: '待你判', paused: '已暂停', stopped: '已停止', done: '已完成' }[loopState]
+    if (loopLabel) {
+      meta.push('<span class="sep">·</span>')
+      meta.push(`<span class="loop-pill${loopState === 'running' ? ' on' : ''}">${loopLabel}</span>`)
     }
   }
   $('#top-meta').innerHTML = meta.join('')
@@ -320,10 +339,13 @@ function renderCreatorHead() {
   state.classList.toggle('blue', p.status === 'published')
 
   const items = p.standard?.items || []
-  const sc = S.score
-  $('#standard-summary').textContent = sc?.aligned
+  const sc = S.v2?.view || null
+  const legacy = S.score
+  $('#standard-summary').textContent = sc
     ? `达标标准 · ${items.length} 条 · ${sc.passed}/${sc.total} 通过`
-    : `达标标准 · ${items.length} 条`
+    : legacy?.aligned
+      ? `达标标准 · ${items.length} 条 · ${legacy.passed}/${legacy.total} 通过`
+      : `达标标准 · ${items.length} 条`
   $('#standard-toggle').setAttribute('aria-expanded', S.standardOpen ? 'true' : 'false')
   const list = $('#standard-list')
   list.hidden = !S.standardOpen
@@ -332,14 +354,15 @@ function renderCreatorHead() {
 
 function renderStandardList() {
   const items = S.project?.standard?.items || []
-  const verdicts = S.score?.verdicts || {}
+  const verdicts = (S.v2?.view ? S.v2.view.verdicts : null) || S.score?.verdicts || {}
   $('#standard-list').innerHTML = items.length
     ? items
         .map((it) => {
           const r = verdicts[it.id]
           const mark = r === 'pass' ? '✓' : r === 'fail' ? '✗' : '—'
           const cls = r === 'pass' ? 'pass' : r === 'fail' ? 'fail' : r === 'unknown' ? 'unknown' : 'none'
-          return `<div class="standard-row"><span class="mark ${cls}" aria-label="${r === 'pass' ? '通过' : r === 'fail' ? '未通过' : '未判'}">${mark}</span><span class="id">${esc(it.id)}</span><span class="txt">${esc(it.text)}</span></div>`
+          const kind = it.kind === 'human' ? ' human' : ''
+          return `<div class="standard-row"><span class="mark ${cls}" aria-label="${r === 'pass' ? '通过' : r === 'fail' ? '未通过' : '未判'}">${mark}</span><span class="id">${esc(it.id)}</span><span class="txt">${esc(it.text)}${it.kind === 'human' ? '<span class="cp-tag">人判</span>' : ''}</span></div>`
         })
         .join('')
     : '<div class="chat-empty">还没有达标标准。对创造者说「先拟标准」。</div>'
@@ -520,62 +543,131 @@ function renderCreatorStream() {
   setStream(el, parts.join('') + thinking + error || empty)
 }
 
+function trialSummaryOf(n) {
+  return (S.v2?.trials || []).find((t) => t.n === n) || null
+}
+
+/** 分数卡（case 的最后一条回复之后插进去）。 */
+function scoreCardHtml(score) {
+  if (!score) return ''
+  const items = S.v2?.standardItems || []
+  const byId = new Map(items.map((it) => [it.id, it]))
+  const agentRows = (score.agentVerdicts || [])
+    .map((v) => {
+      const it = byId.get(v.id)
+      const mark = v.result === 'pass' ? '✓' : v.result === 'fail' ? '✗' : '?'
+      const cls = v.result === 'pass' ? 'pass' : v.result === 'fail' ? 'fail' : 'unknown'
+      return `<details class="sc-row"><summary><span class="mark ${cls}">${mark}</span><span class="id">${esc(v.id)}</span> ${esc(it ? it.text : '')}</summary><div class="sc-evidence">${esc(v.evidence || '（无证据）')}</div></details>`
+    })
+    .join('')
+  const humanIds = []
+  for (const hid of [...(score.pendingHuman || []), ...(score.humanVerdicts || []).map((h) => h.id)]) {
+    if (!humanIds.includes(hid)) humanIds.push(hid)
+  }
+  const humanRows = humanIds
+    .map((hid) => {
+      const it = byId.get(hid)
+      const hv = (score.humanVerdicts || []).find((h) => h.id === hid)
+      const title = `<span class="id">${esc(hid)}</span> ${esc(it ? it.text : '')}`
+      if (hv) {
+        const ok = hv.result === 'pass'
+        return `<div class="sc-human-row"><span class="mark ${ok ? 'pass' : 'fail'}">${ok ? '过' : '不过'}</span>${title}${hv.note ? `<div class="sc-reason">理由：${esc(hv.note)}</div>` : ''}</div>`
+      }
+      const key = `${score.id}:${hid}`
+      return `<div class="sc-human-row pending" data-hid="${esc(hid)}" data-score-id="${esc(score.id)}">
+        <div class="sc-human-title"><span class="mark pending">待判</span>${title}</div>
+        <div class="sc-human-actions">
+          <button class="tbtn small" type="button" data-action="human-score" data-result="pass" data-score-id="${esc(score.id)}" data-hid="${esc(hid)}">过</button>
+          <button class="tbtn small" type="button" data-action="human-score" data-result="fail" data-score-id="${esc(score.id)}" data-hid="${esc(hid)}">不过</button>
+        </div>
+        <textarea class="sc-reason-input" data-note-key="${esc(key)}" rows="1" placeholder="打分理由（判「不过」必填）">${esc(S.scoreDrafts[key] || '')}</textarea>
+      </div>`
+    })
+    .join('')
+  const pending = (score.pendingHuman || []).length
+  const humanPass = (score.humanVerdicts || []).filter((v) => v.result === 'pass').length
+  const humanTotal = (score.humanVerdicts || []).length + pending
+  return `<div class="score-card" id="score-${esc(score.id)}">
+    <div class="score-head">
+      <span class="score-case">${esc(score.caseId)}</span>
+      <span class="score-meta">agent ${score.passed}/${score.total} · 人工 ${humanPass}/${humanTotal}${pending ? ` · 待你判 ${pending}` : ''}</span>
+    </div>
+    <div class="score-body">
+      ${agentRows ? `<div class="sc-agent">${agentRows}</div>` : ''}
+      ${humanRows ? `<div class="sc-human">${humanRows}</div>` : ''}
+      ${score.notes ? `<div class="sc-notes">${esc(score.notes)}</div>` : ''}
+    </div>
+  </div>`
+}
+
 function renderTesterHead() {
   const p = S.project
   if (!p) return
-  const open = openRoundOf(p)
-  const viewRound = findRound(p, S.viewRound)
+  const v2 = S.v2
+  const open = v2?.trial?.status === 'open' ? v2.trial : null
+  const trial = S.viewRound != null ? trialSummaryOf(S.viewRound) || (v2?.trial?.n === S.viewRound ? v2.trial : null) : v2?.trial || null
   const pill = $('#round-pill')
-  if (!viewRound) {
-    pill.textContent = '还没有轮次 ▾'
+  if (!trial) {
+    pill.textContent = '还没有实验田 ▾'
   } else {
-    const st = viewRound.status === 'open'
-      ? `试的是 ${vlab(viewRound.version)}`
-      : viewRound.status === 'accepted'
-        ? `已验收 · ${vlab(viewRound.version)}`
-        : `已作废 · ${vlab(viewRound.version)}`
-    pill.textContent = `第 ${viewRound.n} 轮 · ${st} ▾`
+    pill.textContent = `实验田 ${trial.n} · ${trial.status === 'open' ? '进行中' : '已结束'} ▾`
   }
 
+  const bits = []
+  if (trial && open && trial.n !== open.n) {
+    bits.push(`正在看实验田 ${trial.n}（只读）<button class="link-btn" type="button" data-action="view-current-round">回到当前实验田</button>`)
+  } else {
+    if (open && p.currentVersion > open.version) bits.push(`新版 ${vlab(p.currentVersion)} 已就绪 · 刷新试验田后生效`)
+    const loopState = v2?.loop?.state
+    const loopLabel = { running: '自动循环进行中', waiting_human: '待你判人工检查点', paused: '自动循环已暂停', stopped: '自动循环已停止', done: '自动循环已完成' }[loopState]
+    if (loopLabel) bits.push(loopLabel)
+  }
   const notice = $('#tester-notice')
-  let nhtml = ''
-  if (viewRound && open && viewRound.n !== open.n) {
-    nhtml = `正在看第 ${viewRound.n} 轮（只读）<button class="link-btn" type="button" data-action="view-current-round">回到当前轮</button>`
-  } else if (p.currentVersion > 0 && open && p.currentVersion > open.version) {
-    nhtml = `新版 ${vlab(p.currentVersion)} 已就绪，下一轮生效`
-  } else if (p.currentVersion > 0 && !open) {
-    const latest = latestRoundOf(p)
-    if (latest && p.currentVersion > latest.version) nhtml = `新版 ${vlab(p.currentVersion)} 已就绪，下一轮生效`
-  }
-  notice.hidden = !nhtml
-  notice.innerHTML = nhtml
+  notice.hidden = bits.length === 0
+  notice.innerHTML = bits.join(' · ')
 
-  const latest = latestRoundOf(p)
-  $('#btn-reopen').hidden = !(open && S.viewRound === open.n)
+  $('#btn-reopen').hidden = true
   const tstop = $('#tester-stop')
   if (tstop) tstop.hidden = !(open && S.viewRound === open.n)
-  $('#tester-round-note').textContent = open
-    ? `当前第 ${open.n} 轮 · 试 ${vlab(open.version)}`
-    : latest
-      ? `最近一轮：第 ${latest.n} 轮（${latest.status === 'accepted' ? '已验收' : latest.status === 'void' ? '已作废' : '进行中'}）`
-      : '还没有轮次'
+  $('#tester-round-note').textContent = trial
+    ? `实验田 ${trial.n} · ${trial.status === 'open' ? '进行中' : '已结束'}`
+    : '还没有实验田'
 }
 
 function renderTesterStream() {
   const el = $('#tester-stream')
   const blocks = S.roundBlocks
   const p = S.project
+  const v2 = S.v2
+  const viewingLatest = v2?.trial && S.viewRound === v2.trial.n
+  const scores = viewingLatest ? (v2.latestByCase || []) : (S.viewScores || [])
+  const caseSeq = new Map((viewingLatest ? (v2?.trial?.cases || []) : []).map((c) => [c.caseId, c.lastSeq]))
+  const cards = scores
+    .map((s) => ({ score: s, lastSeq: Number.isFinite(caseSeq.get(s.caseId)) ? caseSeq.get(s.caseId) : Number.POSITIVE_INFINITY }))
+    .sort((a, b) => a.lastSeq - b.lastSeq)
   let html = ''
   if (blocks.length > 0) {
-    html = blocks.map((b, i) => blockHtml(b, i >= S.roundSeen, { who: 'tester', idx: i })).join('')
+    let ci = 0
+    for (let i = 0; i < blocks.length; i += 1) {
+      const b = blocks[i]
+      html += blockHtml(b, i >= S.roundSeen, { who: 'tester', idx: i })
+      while (ci < cards.length && Number.isFinite(blocks[i].seq) && Number(blocks[i].seq) >= cards[ci].lastSeq) {
+        html += scoreCardHtml(cards[ci].score)
+        ci += 1
+      }
+    }
+    while (ci < cards.length) {
+      html += scoreCardHtml(cards[ci].score)
+      ci += 1
+    }
   } else if (S.roundText) {
     html = `<pre class="transcript-text">${esc(S.roundText)}</pre>`
   } else if (!p || (p.currentVersion || 0) < 1) {
-    html = '<div class="chat-empty">等第一版出来，这里开第一轮。</div>'
+    html = '<div class="chat-empty">等第一版出来，这里开第一片实验田。</div>'
   } else if (S.viewRound == null) {
-    html = '<div class="chat-empty">还没有轮次。点右下角开第一轮。</div>'
+    html = '<div class="chat-empty">还没有实验田。点右下角「开启新实验田」。</div>'
   } else {
-    html = '<div class="chat-empty">这一轮还没有对话。在下面输入，像平常一样用就行。</div>'
+    html = '<div class="chat-empty">这片实验田还没有对话。创造者会把测试词发进来。</div>'
   }
   S.roundSeen = blocks.length
   setStream(el, html)
@@ -584,27 +676,20 @@ function renderTesterStream() {
 function renderTesterControls() {
   const p = S.project
   if (!p) return
-  const open = openRoundOf(p)
+  const open = S.v2?.trial?.status === 'open' ? S.v2.trial : null
   const btn = $('#tester-accept')
-  const busy = S.busy.accept || S.busy.round
+  const busy = S.busy.trial || S.busy.accept
 
   btn.disabled = false
+  btn.title = '用创造者当前版本开一片新的实验田'
   if (busy) {
     btn.disabled = true
-    btn.innerHTML = `<span class="spin" aria-hidden="true"></span>审计员在判…`
-    btn.title = '审计员逐条判完后会通知创造者，可能要一两分钟'
+    btn.innerHTML = `<span class="spin" aria-hidden="true"></span>开启中…`
   } else if ((p.currentVersion || 0) < 1) {
     btn.disabled = true
     btn.textContent = '等第一版出来'
-  } else if (open) {
-    btn.disabled = false
-    btn.textContent = '验收这一轮'
   } else {
-    const latest = latestRoundOf(p)
-    btn.disabled = false
-    if (!latest) btn.textContent = '开始第一轮'
-    else if (p.currentVersion > latest.version) btn.textContent = `下一轮 · ${vlab(p.currentVersion)}`
-    else btn.textContent = '下一轮'
+    btn.textContent = '开启新实验田'
   }
 
   const input = $('#tester-input')
@@ -613,10 +698,10 @@ function renderTesterControls() {
   input.placeholder = canChat
     ? '向试验田发送消息…'
     : open
-      ? '正在看旧轮次，回到当前轮再发消息'
+      ? '正在看旧实验田，回到当前实验田再发消息'
       : (p.currentVersion || 0) < 1
-        ? '等创造者写出第一版，这里会自动开第一轮'
-        : '这一轮已结束，点「下一轮」继续试'
+        ? '等创造者写出第一版'
+        : '还没有进行中的实验田，点「开启新实验田」'
 }
 
 /* ── actions: creator & tester ─────────────────────────── */
@@ -695,7 +780,7 @@ async function stopCreator() {
 async function stopTester() {
   if (!S.project) return
   try {
-    const v = await api('round/stop', { id: S.project.id })
+    const v = await api('tester/stop', { id: S.project.id })
     toast(v.accepted ? '已请求停止' : '没有正在跑的回合')
   } catch (err) {
     toast(err.message, true)
@@ -707,13 +792,13 @@ async function sendTester() {
   const input = $('#tester-input')
   const text = (input.value || '').trim()
   if (!text) return
-  const open = openRoundOf(S.project)
+  const open = S.v2?.trial?.status === 'open' ? S.v2.trial : null
   if (!open) return
   S.drafts.tester = ''
   input.value = ''
   autoGrow(input)
   try {
-    await api('round/prompt', { id: S.project.id, text })
+    await api('tester/send', { id: S.project.id, text })
     S.roundBlocks = [...S.roundBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
     S.roundSeen = S.roundBlocks.length
     renderTesterStream()
@@ -728,14 +813,14 @@ async function sendSnippetToTester(key) {
   if (!S.project) return
   const text = S.snippets.get(key)
   if (!text) return
-  const open = openRoundOf(S.project)
+  const open = S.v2?.trial?.status === 'open' ? S.v2.trial : null
   if (!open) {
-    toast('还没有进行中的轮次，等第一版出来后再发', true)
+    toast('还没有进行中的实验田，点「开启新实验田」', true)
     return
   }
   try {
     if (S.viewRound !== open.n) await selectRound(open.n)
-    await api('round/prompt', { id: S.project.id, text })
+    await api('tester/send', { id: S.project.id, text })
     S.roundBlocks = [...S.roundBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
     S.roundSeen = S.roundBlocks.length
     renderTesterStream()
@@ -795,45 +880,52 @@ async function submitAnswers(el) {
 }
 
 async function onAcceptClick() {
-  if (!S.project || S.busy.accept || S.busy.round) return
-  const open = openRoundOf(S.project)
-  if (open) await acceptRound()
-  else await nextRound()
+  if (!S.project || S.busy.trial || S.busy.accept || S.busy.round) return
+  await openNewTrial()
 }
 
-async function acceptRound() {
-  S.busy.accept = true
-  renderTopbar()
-  renderTesterControls()
+/** 人工检查点打分（过 / 不过 + 理由）；不过时理由必填。 */
+async function submitHumanScore(el) {
+  if (!S.project) return
+  const scoreId = el.getAttribute('data-score-id') || ''
+  const hid = el.getAttribute('data-hid') || ''
+  const result = el.getAttribute('data-result') === 'pass' ? 'pass' : 'fail'
+  const row = el.closest('.sc-human-row')
+  const noteEl = row ? row.querySelector('.sc-reason-input') : null
+  const note = noteEl ? noteEl.value.trim() : ''
+  if (result === 'fail' && note === '') {
+    toast('判「不过」请写一句理由', true)
+    if (noteEl) noteEl.focus()
+    return
+  }
   try {
-    const v = await api('round/accept', { id: S.project.id })
+    await api('score/human', { id: S.project.id, scoreId, items: [{ id: hid, result, note }] })
+    if (noteEl) {
+      const key = noteEl.getAttribute('data-note-key') || ''
+      if (key) delete S.scoreDrafts[key]
+    }
     await refreshProject()
-    if (v.report) toast(`第 ${v.report.round} 轮验收完成：${v.report.passed}/${v.report.total} 通过`)
-    else toast('验收完成')
+    toast(result === 'pass' ? `已判「过」：${hid}` : `已判「不过」：${hid}`)
   } catch (err) {
     toast(err.message, true)
-  } finally {
-    S.busy.accept = false
-    renderTopbar()
-    renderTesterControls()
-    renderCreatorHead()
-    renderCreatorStream()
   }
 }
 
-async function nextRound() {
-  if (!S.project) return
-  S.busy.round = true
+async function openNewTrial() {
+  S.busy.trial = true
+  renderTopbar()
   renderTesterControls()
   try {
-    await api('round/next', { id: S.project.id })
+    const v = await api('trial/open', { id: S.project.id })
     await refreshProject()
+    const n = v?.trial?.n
+    if (n) toast(`已开启实验田 ${n}`)
   } catch (err) {
     toast(err.message, true)
   } finally {
-    S.busy.round = false
-    renderTesterControls()
+    S.busy.trial = false
     renderTopbar()
+    renderTesterControls()
   }
 }
 
@@ -847,23 +939,46 @@ function reopenRound() {
 }
 
 async function pollTrial() {
-  if (!S.project || S.busy.accept || S.busy.creator) return
+  if (!S.project) return
   if (document.hidden) return
-  if (S.viewRound == null) return
-  const b = await api('round/blocks', { id: S.project.id, round: S.viewRound }).catch(() => null)
-  if (!b) return
-  const nextBlocks = b.blocks || []
-  const nextText = b.text || ''
+  const ov = await api('overview/get', { id: S.project.id }).catch(() => null)
+  let ovChanged = false
+  if (ov) {
+    ovChanged = JSON.stringify(ov) !== JSON.stringify(S.v2)
+    S.v2 = ov
+    let follow = false
+    if (ov.trial && S.viewRound == null) follow = true
+    if (follow || (S.viewRound != null && ov.trial && ov.trial.n > S.viewRound && ov.trial.status === 'open')) {
+      S.viewRound = ov.trial.n
+      S.roundSeen = 0
+    }
+    if (ovChanged) {
+      S.versionLabels = ov.labels || S.versionLabels
+      renderTopbar()
+      renderCreatorHead()
+      renderTesterHead()
+      renderTesterControls()
+    }
+  }
+  if (S.viewRound == null) {
+    if (ovChanged) renderTesterStream()
+    return
+  }
+  const b = await api('trial/blocks', { id: S.project.id, trial: S.viewRound }).catch(() => null)
+  const nextBlocks = b?.blocks || []
+  const nextText = b?.text || ''
   const changed = JSON.stringify(nextBlocks) !== JSON.stringify(S.roundBlocks) || nextText !== S.roundText
   if (changed) {
     S.roundBlocks = nextBlocks
     S.roundText = nextText
     renderTesterStream()
+  } else if (ovChanged) {
+    renderTesterStream()
   }
 }
 
 async function pollCreator() {
-  if (!S.project || !S.busy.creator) return
+  if (!S.project) return
   if (document.hidden) return
   const c = await api('creator/transcript', { id: S.project.id }).catch(() => null)
   if (!c) return
@@ -878,6 +993,11 @@ async function selectRound(n) {
   if (!S.project) return
   S.viewRound = n
   S.roundSeen = 0
+  S.viewScores = null
+  if (S.v2?.trial?.n !== n) {
+    const list = await api('score/list', { id: S.project.id, trial: n }).catch(() => null)
+    if (list) S.viewScores = list.scores || []
+  }
   await refreshTranscripts()
   renderTesterHead()
   renderTesterStream()
@@ -887,21 +1007,21 @@ async function selectRound(n) {
 
 async function openRoundPicker() {
   if (!S.project) return
-  const rounds = [...(S.project.rounds || [])].sort((a, b) => b.n - a.n)
-  const rows = rounds.length
-    ? rounds
-        .map((r) => {
-          const st = r.status === 'open' ? '进行中' : r.status === 'accepted' ? '已验收' : '已作废'
-          const current = r.n === S.viewRound ? '（正在看）' : ''
+  const trials = [...(S.v2?.trials || [])].sort((a, b) => b.n - a.n)
+  const rows = trials.length
+    ? trials
+        .map((t) => {
+          const st = t.status === 'open' ? '进行中' : '已结束'
+          const current = t.n === S.viewRound ? '（正在看）' : ''
           return `<div class="round-row">
-            <b>第 ${r.n} 轮</b>
-            <div class="v-note">试的是 ${vlab(r.version)} · ${st}${current}</div>
-            <button class="link-btn" type="button" data-action="view-round" data-round="${r.n}">查看</button>
+            <b>实验田 ${t.n}</b>
+            <div class="v-note">${st} · ${t.caseCount || 0} 个 case${current}</div>
+            <button class="link-btn" type="button" data-action="view-round" data-round="${t.n}">查看</button>
           </div>`
         })
         .join('')
-    : '<div class="chat-empty">还没有轮次。</div>'
-  openModal(modalShell('轮次', '每一轮 = 一次试验会话；点「查看」翻旧轮（只读）。', `<div>${rows}</div>`, '<button class="tbtn" type="button" data-action="modal-close">关闭</button>'))
+    : '<div class="chat-empty">还没有实验田。</div>'
+  openModal(modalShell('实验田', '每片实验田 = 一次试验会话（多轮对话）；点「查看」翻旧实验田（只读）。', `<div>${rows}</div>`, '<button class="tbtn" type="button" data-action="modal-close">关闭</button>'))
 }
 
 function openVersions() {
@@ -924,15 +1044,16 @@ function openVersions() {
 }
 
 function confirmFromVersion(n) {
-  confirmModal('拿这版重开试验', `会把 ${vlab(n)} 的文件写回技能目录（记成新版本），并开一轮新试验；进行中的轮次会作废。`, '重开', async () => {
-    await api('round/from-version', { id: S.project.id, version: n })
+  confirmModal('拿这版重开试验田', `会把 ${vlab(n)} 的文件写回技能目录（记成新版本），并开一片新实验田；进行中的实验田会关闭。`, '重开', async () => {
+    await api('trial/from-version', { id: S.project.id, version: n })
     await refreshProject()
-    toast(`已回退到 ${vlab(n)} 重开试验`)
+    toast(`已回退到 ${vlab(n)} 重开实验田`)
   })
 }
 
 function scrollToReport() {
-  const card = document.getElementById('report-card')
+  const cards = Array.from(document.querySelectorAll('.score-card'))
+  const card = cards.length > 0 ? cards[cards.length - 1] : document.getElementById('report-card')
   if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
@@ -1335,6 +1456,18 @@ function roleSelectOptions(current, defaultModel) {
 function renderSettingsModal() {
   const s = S.settings || {}
   const role = (key) => s.roles?.[key] || {}
+  const memoryRow = (e, scope) => `<li class="mem-item"><span class="mem-text">${esc(e.text)}</span><button class="link-btn" type="button" data-action="memory-delete" data-scope="${scope}" data-entry-id="${esc(e.id)}">删除</button></li>`
+  const memoryPanel = () => {
+    const g = S.memory?.global || []
+    const p = S.memory?.project || []
+    return `<div class="mem-group"><div class="mem-head">全局记忆 · 关于你怎么做事</div>${
+      g.length ? `<ul class="mem-list">${g.map((e) => memoryRow(e, 'global')).join('')}</ul>` : '<div class="mem-empty">还没有全局记忆。</div>'
+    }<div class="mem-add"><input id="st-memory-text" placeholder="加一条全局记忆（≤80 字）" autocomplete="off"><button class="tbtn small" type="button" data-action="memory-add" data-scope="global">添加</button></div></div>
+    <div class="mem-group"><div class="mem-head">项目记忆 · 这个 skill 专属${S.project ? '' : '（先选一个项目）'}</div>${
+      p.length ? `<ul class="mem-list">${p.map((e) => memoryRow(e, 'project')).join('')}</ul>` : '<div class="mem-empty">还没有项目记忆。</div>'
+    }${S.project ? '<div class="mem-add"><input id="st-memory-text-project" placeholder="加一条项目记忆（≤80 字）" autocomplete="off"><button class="tbtn small" type="button" data-action="memory-add" data-scope="project">添加</button></div>' : ''}</div>`
+  }
+  const memoryHtml = `<div class="settings-memory"><h3 class="mem-title">创造者记忆</h3><div id="st-memory-panel">${memoryPanel()}</div></div>`
   const dm = S.defaultModel
   const dmText = dm
     ? `${dm.provider} / ${dm.model}${dm.reasoningEffort ? ' · ' + dm.reasoningEffort : ''}`
@@ -1356,9 +1489,27 @@ function renderSettingsModal() {
     ${roleRow('auditor', '审计员')}
     ${roleRow('tester', '试验田')}
     <div class="field"><label for="st-gh-repo">GitHub 仓库目录（本地 clone 路径）</label><input id="st-gh-repo" value="${esc(s.github?.repoDir || '')}" placeholder="例如 D:\\my-skills-repo" autocomplete="off"></div>
-    <div class="field"><label><input id="st-gh-enabled" type="checkbox"${s.github?.enabled ? ' checked' : ''} style="width:auto;margin-right:6px">发布时同步到 GitHub</label></div>`
-  openModal(modalShell('设置', '三个角色各自用哪个模型；从可用清单里选，留空跟随全局。', body,
+    <div class="field"><label><input id="st-gh-enabled" type="checkbox"${s.github?.enabled ? ' checked' : ''} style="width:auto;margin-right:6px">发布时同步到 GitHub</label></div>
+    ${memoryHtml}`
+  openModal(modalShell('设置', '三个角色各自用哪个模型；从可用清单里选，留空跟随全局。下面还能管创造者的记忆。', body,
     '<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="settings-submit">保存</button>'))
+}
+
+async function refreshMemoryPanel() {
+  const v = await api('memory/list', S.project ? { id: S.project.id } : {}).catch(() => null)
+  if (v) S.memory = v.memory || { global: [], project: [] }
+  const el = $('#st-memory-panel')
+  if (el) {
+    const g = S.memory?.global || []
+    const p = S.memory?.project || []
+    const memoryRow = (e, scope) => `<li class="mem-item"><span class="mem-text">${esc(e.text)}</span><button class="link-btn" type="button" data-action="memory-delete" data-scope="${scope}" data-entry-id="${esc(e.id)}">删除</button></li>`
+    el.innerHTML = `<div class="mem-group"><div class="mem-head">全局记忆 · 关于你怎么做事</div>${
+      g.length ? `<ul class="mem-list">${g.map((e) => memoryRow(e, 'global')).join('')}</ul>` : '<div class="mem-empty">还没有全局记忆。</div>'
+    }<div class="mem-add"><input id="st-memory-text" placeholder="加一条全局记忆（≤80 字）" autocomplete="off"><button class="tbtn small" type="button" data-action="memory-add" data-scope="global">添加</button></div></div>
+    <div class="mem-group"><div class="mem-head">项目记忆 · 这个 skill 专属${S.project ? '' : '（先选一个项目）'}</div>${
+      p.length ? `<ul class="mem-list">${p.map((e) => memoryRow(e, 'project')).join('')}</ul>` : '<div class="mem-empty">还没有项目记忆。</div>'
+    }${S.project ? '<div class="mem-add"><input id="st-memory-text-project" placeholder="加一条项目记忆（≤80 字）" autocomplete="off"><button class="tbtn small" type="button" data-action="memory-add" data-scope="project">添加</button></div>' : ''}</div>`
+  }
 }
 
 async function openSettings() {
@@ -1368,6 +1519,12 @@ async function openSettings() {
     if (m.defaultModel) S.defaultModel = m.defaultModel
   } catch {
     S.modelCatalog = S.modelCatalog || { providers: [] }
+  }
+  try {
+    const mem = await api('memory/list', S.project ? { id: S.project.id } : {})
+    S.memory = mem.memory || { global: [], project: [] }
+  } catch {
+    S.memory = S.memory || { global: [], project: [] }
   }
   renderSettingsModal()
 }
@@ -1576,6 +1733,13 @@ function bindEvents() {
   })
 
   document.addEventListener('click', onDocumentClick)
+  document.addEventListener('input', (e) => {
+    const t = e.target
+    if (t && t.classList && t.classList.contains('sc-reason-input')) {
+      const key = t.getAttribute('data-note-key')
+      if (key) S.scoreDrafts[key] = t.value
+    }
+  })
   document.addEventListener('change', (e) => {
     const t = e.target
     if (!t || !t.id || !/^st-role-(creator|auditor|tester)-select$/.test(t.id)) return
@@ -1629,8 +1793,8 @@ async function onDocumentClick(e) {
         await selectRound(Number(el.getAttribute('data-round')))
         break
       case 'view-current-round': {
-        const cur = openRoundOf(S.project) || latestRoundOf(S.project)
-        if (cur) await selectRound(cur.n)
+        const cur = S.v2?.trial?.n ?? (openRoundOf(S.project) || latestRoundOf(S.project))?.n
+        if (cur) await selectRound(cur)
         break
       }
       case 'open-files':
@@ -1685,6 +1849,31 @@ async function onDocumentClick(e) {
       case 'stop-creator':
         await stopCreator()
         break
+      case 'human-score':
+        await submitHumanScore(el)
+        break
+      case 'memory-add': {
+        const scope = el.getAttribute('data-scope') === 'project' ? 'project' : 'global'
+        const input = document.getElementById(scope === 'project' ? 'st-memory-text-project' : 'st-memory-text')
+        const text = (input?.value || '').trim()
+        if (!text) {
+          toast('先写一句记忆', true)
+          break
+        }
+        await api('memory/add', { id: S.project?.id, scope, text })
+        if (input) input.value = ''
+        await refreshMemoryPanel()
+        toast('已记住')
+        break
+      }
+      case 'memory-delete': {
+        const scope = el.getAttribute('data-scope') === 'project' ? 'project' : 'global'
+        const entryId = el.getAttribute('data-entry-id') || ''
+        await api('memory/delete', { id: S.project?.id, scope, entryId })
+        await refreshMemoryPanel()
+        toast('已删除')
+        break
+      }
       default:
         break
     }

@@ -206,3 +206,15 @@ node scripts/studio.mjs publish '{"id":"st-xxxx","description":"一句话描述"
 - 「变种」（`project/variant`、原版挪出 `archive`、`publish` 的 `mode: replace | coexist` 语义）只预留了 `archiveDir` 路径函数与冲突检测；发布时的「取代原版 / 与原版共存」需后续任务补。
 - 版本档案里的「拿这版重开试验」：已有 `versions.restoreVersionAsNew`，但没有对应的 HTTP 路由（任务书路由表未列）。
 - 对照试验开关、外部导入（zip/文件夹）按设计稿首版不做。
+
+## v2.0（创造者驱动的实验田 · 2026-12-26 起）
+
+- 新流程：立项访谈 → 立项契约（contract.json）→ 创造者自己开实验田（trials/）→ 多轮发消息测（studio_tester_send/wait/read）→ 流程走完交卷打分（studio_score_submit）→ 人工检查点打分（过/不过 + 理由）→ 分数打全自动迭代。
+- 新存储：projects/<id>/trials/<n>/trial.json（实验田 + cases）、scores/<id>.json（交卷：agentVerdicts + humanVerdicts + pendingHuman）、contract.json、testplan.json、loop.json、memory.json（全局在 `$SKILL_STUDIO_HOME/memory.json`）。
+- 检查点：standard.json 的 item 可带 kind:"human"（人工检查点，用户判）；缺省为 agent 检查点（审计员判）。旧数据缺 kind 视为 agent。
+- 创造者工具（DSH tools，经 ctx.tools.register）：studio_state / studio_trial_open / studio_trial_refresh / studio_trial_close / studio_tester_send / studio_tester_wait / studio_tester_read / studio_tester_stop / studio_score_submit / studio_scores / studio_loop / studio_memory_add / studio_memory_list。只对创造者会话生效。
+- HTTP 新路由（/api/skill-studio/...）：overview/get、trial/open|refresh|close|list|blocks|from-version、tester/send|stop、score/list|submit|human、loop/state|action、memory/list|add|update|delete、contract/get、testplan/get。
+- 旧 round/*、reports/* 保留只读（界面不再显示旧轮次）。
+- 看门狗（lib/index.js 5s tick）：loop 为 running 且创造者空闲时，host 发「[host·自动循环] 继续」叫醒它；用户对创造者说话/点停止会把 loop 置 paused。
+- 记忆：用户说「记住……」→ 创造者写 memory（全局或项目）→ 新创造者会话的须知里直接注入记忆正文；设置弹窗新增「创造者记忆」管理（添加/删除）。
+- 前端：试验田按钮「开启新实验田」；分数卡挂在对应 case 最后一条回复下；人工检查点有「过 / 不过」+ 理由输入框（不过必填）；顶栏显示最近一次交卷的通过数 + 自动循环状态。
