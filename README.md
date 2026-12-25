@@ -1,0 +1,167 @@
+# skill 创造台 · 内核（无 UI）
+
+DSH 插件 `dsh-skill-studio` 的**内核阶段**：没有界面，所有能力通过 `/api/skill-studio/*` HTTP 路由 + `scripts/studio.mjs` CLI 操作。功能设计见 `docs/2026-12-25-skill-studio-design.md`，实现任务书见 `docs/superpowers/plans/2026-12-25-skill-studio-kernel.md`。
+
+## 目录
+
+```
+package.json              包声明（dsh.bundle.patch、入口 ./lib/index.js）
+cordis.patch.yml          插件注入条目 id: skill-studio / name: dsh-skill-studio
+lib/
+  paths.js                DSH_HOME / SKILL_STUDIO_HOME / 技能库根 解析
+  project-store.js        项目记录 studio.json + 设置 settings.json 读写
+  skill-files.js          技能目录文件树/读写/复制/快照/hash/diff、安全相对路径、SKILL.md frontmatter
+  versions.js             版本快照 v1,v2…（只快照技能目录，标准不进快照）
+  standard.js             标准和 revision（standard.json ←→ project.standard）
+  rounds.js               轮次 open / accept / void
+  scoring.js              成绩对齐、scoreView、publishGate
+  transcript.js           session 事件 → 可读转录文本
+  audit.js                审计员提示词构建 + 输出解析（pass/fail/unknown）
+  inventory.js            本机技能库清单（含 host 传入的非用户条目）
+  github.js               已发布 skill 同步到 GitHub 专用仓库（git add/commit/push）
+  http.js                 /api/skill-studio/* 路由表（makeRoutes(host)）
+  host.js                 DSH 宿主适配（createHost(ctx)）
+  index.js                插件入口 apply(ctx)（只注册路由，无 UI）
+scripts/
+  studio.mjs              命令行入口（POST 到 /api/skill-studio/<method>）
+  check.mjs               node --check + 动态 import 自检
+tests/                    node:test 单测（全部用临时目录 + fake host，不依赖真实 DSH）
+```
+
+## 自检与测试
+
+```powershell
+node --test          # 全部单测
+node scripts/check.mjs   # 所有 lib/scripts 语法检查 + 动态 import
+```
+
+## 注入（队长做 Task 8 活体验收时）
+
+插件已做成可直接注入的形态，不用改代码：
+
+```
+dev_inject_plugin  dir = D:\插件创造\skill创造台
+```
+
+注入后路由挂在 `http://127.0.0.1:3080/api/skill-studio/*`（插件入口 `apply(ctx)` 注册 `webServer` 路由，全部 exact 路径）。
+
+先确认路由已生效：
+
+```powershell
+node scripts/studio.mjs state
+```
+
+或 curl：
+
+```powershell
+curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: application/json" -d "{}"
+```
+
+`STUDIO_BASE` 环境变量可覆盖地址（默认 `http://127.0.0.1:3080`）。
+
+## HTTP 路由一览
+
+统一响应：成功 `{ ok: true, value }`；失败 `{ ok: false, code, message }`（HTTP 状态码按错误码映射）。全部入口只收 `POST` + JSON。
+
+| 路由 | 入参 | 说明 |
+|---|---|---|
+| `state` | `{}` | 项目摘要列表、当前项目、设置 |
+| `project/create` | `{ displayName, description, skillName? }` | 新建草稿：在 `$DSH_HOME/skills/<skillName>` 建目录、建创造者会话并注入「创造者须知」 |
+| `project/import` | `{ skillName, displayName? }` | 把本机已有 skill 引入工位：快照当前内容为 v1（by=import），建创造者会话 |
+| `project/current` | `{ id }` | 记住当前项目 |
+| `project/delete` | `{ id }` | 删除草稿项目数据（只允许非 published；不动技能目录） |
+| `project/get` | `{ id }` | `{ project, report, score, gate, standard }` |
+| `project/sync` | `{ id }` | 拉 standard.json 回来 + 变化则记新版本（by=creator） |
+| `creator/message` | `{ id, text }` | 发消息给创造者，等回复；前后做 sync；第一次出现 v1 自动开第 1 轮 |
+| `creator/notify` | `{ id, text }` | 同 message（语义上是系统通知），不自动开轮 |
+| `round/start` | `{ id }` | 有 open 轮次则返回它，否则开新轮（需要 currentVersion≥1） |
+| `round/prompt` | `{ id, text }` | 把用户消息发进当前 open 轮的试验会话（不等待 idle） |
+| `round/transcript` | `{ id, round? }` | 当前轮（或指定轮）的转录：live 读取优先，否则读快照 |
+| `round/accept` | `{ id }` | 验收当前 open 轮：存转录快照 → 审计员 LLM → 存报告 → acceptRound → 报告摘要通知创造者并等回复 |
+| `round/reopen` | `{ id }` | 作废当前 open 轮，同版本开新一轮 |
+| `round/next` | `{ id }` | sync 后若无 open 轮则按最新版本开新轮 |
+| `file/tree` | `{ id }` | 技能目录文件列表 `[{path,size}]` |
+| `file/read` | `{ id, path }` | 读文本（≤512KB），拒绝越界路径 |
+| `file/save` | `{ id, path, content }` | 写文件 → 记新版本（by=manual, 手动修改）→ 通知创造者并等回复，返回 diff |
+| `file/delete` | `{ id, path }` | 删文件 → 记新版本 → 通知创造者 |
+| `file/write` | `{ id, path, content }` | 写文件但不记版本、不通知（下一次 sync 记版本） |
+| `inventory/list` | `{}` | 本机技能清单（用户目录可写 + host `ctx.skills.list()` 补的非用户只读条目） |
+| `publish/preview` | `{ id, skillName?, description? }` | 返回 `{ gate, nameConflict, fields, version, status, publishedVersion }` |
+| `publish` | `{ id, skillName?, description? }` | 改 SKILL.md frontmatter 的 name/description → 标 published → 同步 GitHub（未配置返回 unconfigured） |
+| `settings/get` | `{}` | 设置（github、roles、currentId） |
+| `settings/set` | `{ github?, roles? }` | 改设置 |
+
+## 完整闭环（CLI 示例）
+
+```powershell
+# 1. 造一个新 skill（草稿目录直接进本机技能库）
+node scripts/studio.mjs project/create '{"displayName":"打个招呼","skillName":"studio-demo-hello","description":"演示"}'
+# → value.project.id = st-xxxx
+
+# 2. 让创造者写 SKILL.md + standard.json
+node scripts/studio.mjs creator/message '{"id":"st-xxxx","text":"做一个 skill：当用户说「打个招呼」时，用固定格式回复：先一句话问候 + 列出三条今天宜做的事。再为它写 3 条可判定的达标标准。"}'
+# → value.project.currentVersion = 1；value.round = 第 1 轮（自动创建，open）
+
+# 3. 在试验田里发一句用户消息，等它跑完（也可以直接看 project/get）
+node scripts/studio.mjs round/prompt '{"id":"st-xxxx","text":"打个招呼"}'
+
+# 4. 看转录
+node scripts/studio.mjs round/transcript '{"id":"st-xxxx"}'
+
+# 5. 验收（审计员 → 报告 → 创造者主动回复）
+node scripts/studio.mjs round/accept '{"id":"st-xxxx"}'
+
+# 6. 手动改一处文件 → 自动记 v2 并通知创造者
+node scripts/studio.mjs file/save '{"id":"st-xxxx","path":"SKILL.md","content":"..."}'
+
+# 7. 下一轮（新版生效）
+node scripts/studio.mjs round/next '{"id":"st-xxxx"}'
+
+# 8. 发布（先 preview 看门槛和重名）
+node scripts/studio.mjs publish/preview '{"id":"st-xxxx"}'
+node scripts/studio.mjs publish '{"id":"st-xxxx","description":"一句话描述"}'
+```
+
+## 数据落盘位置
+
+- 工位数据：`$SKILL_STUDIO_HOME`（缺省 `$DSH_HOME/skill-studio`）
+  - `projects/<id>/studio.json`：项目、版本列表、标准（含历史）、轮次
+  - `projects/<id>/standard.json`：创造者写的标准（`{ items: [{id,text}] }`）
+  - `projects/<id>/versions/v<n>/`：版本快照（只含技能目录文件）
+  - `projects/<id>/reports/r<n>.json`：验收报告
+  - `projects/<id>/rounds/r<n>.transcript.txt`：转录快照
+  - `settings.json`：currentId、github.repoDir、roles
+- 草稿 skill 目录：`$DSH_HOME/skills/<skillName>/`（直接放本机技能库，所有会话可见）
+- 旧版存放区：`$SKILL_STUDIO_HOME/archive/<id>/`（路径函数已备，变种挪出流程留给后续任务）
+
+## 实测修正（对齐真实 DSH API）
+
+以下均查自 `D:\dsh\node_modules\.pnpm\` 下对应包的类型定义/实现，与本任务书假设不同处已在代码里对齐：
+
+1. **`sessionController.create`**：签名是 `create(request: SessionCreateRequest): Promise<SessionCreateValue>`，`SessionCreateRequest` 是 `{ cwd?, workspaceId?, sessionId?, agentPreset? }`，返回 `{ sessionId, agentPreset? }`（**不是**直接返回字符串）。`lib/host.js` 里兼容取 `created.sessionId`。
+2. **`sessionController.prompt`**：两个参数 `prompt(request: SessionPromptRequest, signal: AbortSignal)`；`request` 必须带 `requestId`（本实现用 `studio-<uuid>`）、`sessionId`、`mode: 'queue' | 'steer'`、`content: PromptContentPart[]`（`{type:'text',text}`）。`host.prompt` 里用 `AbortSignal.timeout(10min)`。
+3. **空闲等待**：`ctx.agents.get(sessionId)` 返回的 `Agent` 有 `whenIdle(): Promise<void>`（`dsh-agent` 的 `runtime-types.d.ts`）。`whenIdle()` 在当前活动（含后续唤醒）收敛到静止后 resolve，无需轮询。
+4. **创造者须知注入**：`agent.inject(message: UserMessage)` 存在，但消息必须是一个完整的 `UserMessage`（至少 `id`、`role:'user'`、`content`、`source:{kind}`）。`inject` 走 `next-step` 且**不唤醒**驱动（`send(input,'next-step',false)`），所以空闲的创造者会话会等到第一次 `prompt` 时才把它与消息一起消费——这点正好符合「须知随首条消息生效」。如果用 `@deepseek-ai/dsh-llm` 的 `createUserMessage` 也可以，但为避免测试环境无该包依赖，`host.js` 里用等价的纯对象构造（`id` 用 `randomUUID()`）。
+5. **读取会话事件**：`ctx.sessions.get(sessionId).snapshotEvents()` 只对 live 会话可用；冷会话走 `sessionController.inspect(sessionId)`（返回 `{ events, ... }`）。`host.readEvents` 先试 live，再试 `inspect`，都拿不到抛 `session-cold`。
+6. **`ctx.llm.stream`**：签名 `stream(options: GenerateOptions): AsyncIterable<StreamChunk>`；`GenerateOptions` 需要 `provider`、`model`、`messages: RequestMessage[]`（可放 `{role:'user', content:[{type:'text',text}]}` 这种无 id 的 `RequestUserInput`）、`system?`、`maxTokens?`、`signal?`。输出 chunk 看 `type === 'text-delta'` 累加 `chunk.text`；`type === 'finish'` 时 `reason.kind` 为 `error`/`aborted` 视为失败（抛 `llm-failed`）。没有 `maxTokens` 上限报错，默认 4000。
+7. **默认模型**：`ctx.get('agentDefaultModel').currentSelection()` 返回 `ModelSelection`（`{provider, model, reasoningEffort?}`），不是字符串。
+8. **`ctx.skills.list({})`** 返回 `SkillSummary[]`（`{ name, description, path?, source, provider, invocation }`），`source` 取值如 `'user-dsh' | 'bundled' | 'project-dsh'`；`inventory.js` 把用户目录外的条目按 `writable:false` 追加。
+9. **`webServer.register(route)`**：返回 disposer `() => void`；路由形状 `{ kind: 'exact' | 'prefix', path, handler(req, res) }`，重复 `(kind, path)` 会 throw——所以 `index.js` 在 `scope.effect` 里注册并统一回收 disposer（照抄 `dsh-project-notes/lib/index.js` 的 `ctx.inject(['webServer'], scope => scope.effect(...))` 写法）。
+10. **`ctx.sessions.get` / `ctx.agents.get` 服务名**：会话存储是 `ctx.sessions`（`SessionStore`），Agent 注册表是 `ctx.agents`（`AgentRegistry`，`get(id)` 返回裸 `Agent`），都由各自包的类型声明确认。
+
+### 其它实现选择（非 API 差异，记录备查）
+
+- 版本 v1 的定义：草稿创建时技能目录是空的（没有 SKILL.md），`syncProject` 不会把空目录记成 v1；等创造者写出 SKILL.md 后的第一次 sync 才记 v1 并自动开第 1 轮。
+- `round/accept` 时若试验会话没有任何可读事件，不报 `no-transcript`，而是用一句「（本轮没有任何可读记录…）」占位，让审计员把每条判为 `unknown`（与设计稿「这轮根本没触发这个 skill 也照实写」一致）。
+- 审计员输出若未提「偷看了标准」而转录里出现 `standard.json` 的读取痕迹，内核会在 `notes` 里补一条。解析器要求输出 id 必须属于当前标准、result 三态、否则抛 `bad-audit-output`；缺失项自动补 `unknown`（evidence：`审计输出缺少该条`）。
+- `上一轮 X/Y` 对比只有在上一份 accepted 报告的 `standardRevision` 未变时才带出（改标准后不显示对比）。
+- `publish` 改技能名（skillName 变化）时先检查目录/项目重名，重名抛 `name-taken`；改名会把技能目录 rename 到新名字。
+- `file/save` 的 diff 统计 `added/removed/changed` 以「上一个版本快照 → 新版本快照」比对（`~changed` 为内容变更文件数）。
+
+## 本阶段未做（留给后续 / 队长）
+
+- **UI**：无 client.js、无 slots、无面板。
+- **Task 8 活体验收、Task 9 清理样例**：由队长在注入后执行（见上「注入」与「完整闭环」）。
+- 「变种」（`project/variant`、原版挪出 `archive`、`publish` 的 `mode: replace | coexist` 语义）只预留了 `archiveDir` 路径函数与冲突检测；发布时的「取代原版 / 与原版共存」需后续任务补。
+- 版本档案里的「拿这版重开试验」：已有 `versions.restoreVersionAsNew`，但没有对应的 HTTP 路由（任务书路由表未列）。
+- 对照试验开关、外部导入（zip/文件夹）按设计稿首版不做。
