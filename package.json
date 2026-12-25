@@ -1,0 +1,32 @@
+{
+  "name": "dsh-skill-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "skill 创造台内核：每个 skill 自带达标标准，真会话试验田里试，审计员逐条判，发布进本机技能库并同步 GitHub。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "scripts",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "node scripts/check.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
+
