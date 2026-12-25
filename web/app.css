@@ -1223,6 +1223,13 @@ details.tool-row .tool-result {
   align-items: center;
   justify-content: center;
   padding: 20px;
+  pointer-events: none;
+}
+#modal-root:empty {
+  display: none;
+}
+#modal-root > * {
+  pointer-events: auto;
 }
 .modal-overlay {
   position: absolute;
