@@ -1,6 +1,11 @@
-# skill 创造台 · 内核（无 UI）
+# skill 创造台
 
-DSH 插件 `dsh-skill-studio` 的**内核阶段**：没有界面，所有能力通过 `/api/skill-studio/*` HTTP 路由 + `scripts/studio.mjs` CLI 操作。功能设计见 `docs/2026-12-25-skill-studio-design.md`，实现任务书见 `docs/superpowers/plans/2026-12-25-skill-studio-kernel.md`。
+DSH 插件 `dsh-skill-studio`：**一个工位，两块面板** —— 左创造者写 skill 并拟达标标准，右试验田是真 DSH 会话，审计员逐条判，最后发布进本机技能库并同步 GitHub。
+
+- 功能与交互设计：`docs/2026-12-25-skill-studio-design.md`
+- 视觉设计（iOS 暖光玻璃 × 圈点）：`docs/2026-12-25-ui-visual-design.md`
+- 动效样片（20s）：`docs/assets/ui-motion-demo.mp4`
+- 内核实现任务书：`docs/superpowers/plans/2026-12-25-skill-studio-kernel.md`
 
 ## 目录
 
@@ -21,12 +26,26 @@ lib/
   github.js               已发布 skill 同步到 GitHub 专用仓库（git add/commit/push）
   http.js                 /api/skill-studio/* 路由表（makeRoutes(host)）
   host.js                 DSH 宿主适配（createHost(ctx)）
-  index.js                插件入口 apply(ctx)（只注册路由，无 UI）
+  ui.js                   界面静态页路由（/skill-studio、app.css、app.js）
+  client.js               DSH 客户端入口：侧边栏「skill 创造台」+ 主区 iframe
+  index.js                插件入口 apply(ctx)（注册 API 路由 + 界面路由）
+web/
+  index.html / app.css / app.js   界面单页（HTML/CSS/JS，无构建步骤）
+motion/                  动效样片源工程（HyperFrames，见 docs/assets/ui-motion-demo.mp4）
 scripts/
   studio.mjs              命令行入口（POST 到 /api/skill-studio/<method>）
   check.mjs               node --check + 动态 import 自检
 tests/                    node:test 单测（全部用临时目录 + fake host，不依赖真实 DSH）
 ```
+
+## UI
+
+- **DSH 里**：左侧菜单「项目笔记」下面一项「skill 创造台」（order 65），点开占主区域。
+- **独立访问**：`http://127.0.0.1:3080/skill-studio`（同一套 API）。
+- 页面是 `web/index.html` + `app.css` + `app.js`，由 `lib/ui.js` 直接提供，无构建步骤；`lib/client.js` 只做侧边栏入口 + 主区 iframe。
+- 已接上：顶栏流程条 / 版本档案 / 发布弹窗；创造者对话 + 标准条 + 报告卡（含对不齐时的「旧报告」提示）；试验田轮次 / 验收 / 重开 / 翻看旧轮；历史抽屉（项目 + 本机清单导入 / 删除草稿）；文件抽屉（树 / 编辑 / 新建 / 删除 / 保存）；设置（GitHub 仓库 + 三角色模型）；变种与发布模式（取代 / 共存）；原版被改动提示与还原。
+- 动效：落笔 / 圈点 / 压印 / 翻纸 / 对流 / 拖缝吸附 / 验收加载环；`prefers-reduced-motion` 下静止。
+- 配色：亮 / 暗双色，跟随系统 `prefers-color-scheme`。
 
 ## 自检与测试
 
@@ -70,7 +89,7 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 | `project/import` | `{ skillName, displayName?, newName?, description? }` | 本机用户目录里的 skill：引入工位（快照 v1，by=import，原目录原地编辑）；内置/插件只读 skill：把正文复制成新的可写草稿（默认名 `<skillName>-copy`，可用 `newName` 指定），原版不动 |
 | `project/current` | `{ id }` | 记住当前项目 |
 | `project/delete` | `{ id }` | 删除草稿项目（只允许非 published）。`origin.type === 'new'` 的草稿会把它在技能库里的**目录一起移进 `$SKILL_STUDIO_HOME/_trash/<id>/`**，之后同名可以重建；`existing`（导入的现成 skill）只删项目数据，不动原目录；变种草稿删除时变种目录进 `_trash`、原版从 `archive/<id>/` 挪回技能库 |
-| `project/get` | `{ id }` | `{ project, report, score, gate, standard }` |
+| `project/get` | `{ id }` | `{ project, report, lastReport, score, gate, standard }`；`lastReport` 是最近一份已验收报告（即使和当前版本/标准对不齐，界面仍以「旧报告」显示） |
 | `project/sync` | `{ id }` | 拉 standard.json 回来 + 变化则记新版本（by=creator） |
 | `project/variant` | `{ id, newName?, displayName? }` | 体检后做变种：原版目录从技能库挪进 `archive/<id>/<原版名>`；按当前版本快照写一份新名字的草稿进技能库；`origin.movedOut=true`；通知创造者继续在新目录做 |
 | `project/original-status` | `{ id }` | 体检中原版是否被改动：`{ applicable, changed, originalName }`（当前文件 hash 与 v1 快照不一致即 changed） |
@@ -78,9 +97,11 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 | `round/from-version` | `{ id, version }` | 「拿这版重开试验」：作废当前 open 轮 → 把 vN 快照写回技能目录（记成新版本）→ 开新轮 |
 | `creator/message` | `{ id, text }` | 发消息给创造者，等回复；前后做 sync；第一次出现 v1 自动开第 1 轮 |
 | `creator/notify` | `{ id, text }` | 同 message（语义上是系统通知），不自动开轮 |
+| `creator/transcript` | `{ id }` | 创造者会话的结构化记录：`{ blocks, live }`（user / assistant / tool，注入上下文隐藏） |
 | `round/start` | `{ id }` | 有 open 轮次则返回它，否则开新轮（需要 currentVersion≥1） |
 | `round/prompt` | `{ id, text }` | 把用户消息发进当前 open 轮的试验会话（不等待 idle） |
 | `round/transcript` | `{ id, round? }` | 当前轮（或指定轮）的转录：live 读取优先，否则读快照 |
+| `round/blocks` | `{ id, round? }` | 当前轮（或指定轮）的结构化记录：`{ round, live, blocks, text }`（界面用 blocks；没有 live 记录时回退 text） |
 | `round/accept` | `{ id }` | 验收当前 open 轮：存转录快照 → 审计员 LLM → 存报告 → acceptRound → 报告摘要通知创造者并等回复 |
 | `round/reopen` | `{ id }` | 作废当前 open 轮，同版本开新一轮 |
 | `round/next` | `{ id }` | sync 后若无 open 轮则按最新版本开新轮 |

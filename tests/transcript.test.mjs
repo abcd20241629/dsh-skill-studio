@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { eventsToTranscript, firstUserText } from '../lib/transcript.js'
+import { eventsToBlocks, eventsToTranscript, firstUserText } from '../lib/transcript.js'
 
 const events = [
   { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
@@ -90,4 +90,19 @@ test('tolerates malformed events and empty input', () => {
   assert.equal(eventsToTranscript([]), '')
   assert.equal(eventsToTranscript(null), '')
   assert.equal(eventsToTranscript([null, {}, { type: 'unknown', seq: 1 }]), '')
+})
+
+test('eventsToBlocks exposes user/assistant/tool blocks and pairs tool results', () => {
+  const blocks = eventsToBlocks(events)
+  assert.deepEqual(blocks.map((block) => block.kind), ['user', 'assistant', 'tool'])
+  assert.equal(blocks[0].text, '帮我打个招呼')
+  assert.equal(blocks[1].text, '你好！今天宜：a、b、c。')
+  const tool = blocks[2]
+  assert.equal(tool.name, 'skill')
+  assert.ok(tool.args.includes('demo'))
+  assert.equal(tool.done, true)
+  assert.ok(tool.result.startsWith('x'))
+  assert.match(tool.result, /截断/)
+  assert.ok(tool.result.length <= 2100)
+  assert.equal(eventsToBlocks([]).length, 0)
 })

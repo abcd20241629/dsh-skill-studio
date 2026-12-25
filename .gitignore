@@ -2,3 +2,5 @@ node_modules/
 .test-tmp/
 *.log
 .DS_Store
+motion/.hyperframes/
+motion/renders/

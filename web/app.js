@@ -1,0 +1,1398 @@
+/* skill 创造台 — UI app. Talks to /api/skill-studio/* and renders the two-pane studio. */
+const API = '/api/skill-studio'
+const $ = (sel, root = document) => root.querySelector(sel)
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel))
+const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ESC_MAP[c])
+
+const S = {
+  projects: [],
+  currentId: null,
+  settings: {},
+  project: null,
+  report: null,
+  lastReport: null,
+  score: null,
+  gate: null,
+  creatorBlocks: [],
+  creatorSeen: 0,
+  roundBlocks: [],
+  roundText: '',
+  roundSeen: 0,
+  viewRound: null,
+  standardOpen: false,
+  originalChanged: false,
+  busy: { creator: false, accept: false, round: false, file: false, publish: false },
+  drafts: { creator: '', tester: '' },
+  files: { tree: [], path: null, content: '', saved: '' },
+  inventory: [],
+  historyQuery: '',
+  publish: null,
+  reportSeenKey: null,
+  paneSwap: false,
+  paneGrow: [1, 1],
+  modalConfirm: null,
+}
+
+/* ── helpers ───────────────────────────────────────────── */
+
+async function api(name, body = {}) {
+  const res = await fetch(`${API}/${name}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  let json = null
+  try {
+    json = await res.json()
+  } catch {
+    json = null
+  }
+  if (!json || json.ok !== true) {
+    const err = new Error(json?.message || `请求失败（${res.status}）`)
+    err.code = json?.code || 'http'
+    throw err
+  }
+  return json.value
+}
+
+function toast(message, isErr = false) {
+  const root = $('#toast-root')
+  const el = document.createElement('div')
+  el.className = `toast${isErr ? ' err' : ''}`
+  el.textContent = message
+  root.appendChild(el)
+  setTimeout(() => el.remove(), isErr ? 5200 : 3200)
+}
+
+function fmtTime(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getMonth() + 1}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function autoGrow(ta) {
+  if (!ta) return
+  ta.style.height = 'auto'
+  ta.style.height = `${Math.min(120, ta.scrollHeight)}px`
+}
+
+function openRoundOf(project) {
+  const list = (project?.rounds || []).filter((r) => r?.status === 'open')
+  if (list.length === 0) return null
+  return list.reduce((best, r) => (r.n > best.n ? r : best))
+}
+
+function latestRoundOf(project) {
+  const list = [...(project?.rounds || [])].sort((a, b) => b.n - a.n)
+  return list[0] || null
+}
+
+function findRound(project, n) {
+  return (project?.rounds || []).find((r) => r.n === n) || null
+}
+
+function currentStep() {
+  const p = S.project
+  if (!p) return ''
+  if (S.busy.accept) return '判'
+  if ((p.currentVersion || 0) < 1) return '写'
+  if (openRoundOf(p)) return '试'
+  if (S.report && S.score?.aligned) {
+    return S.score.total > 0 && S.score.passed === S.score.total ? '发' : '改'
+  }
+  return '试'
+}
+
+/* ── loading ───────────────────────────────────────────── */
+
+async function init() {
+  try {
+    S.paneSwap = localStorage.getItem('ss:swap') === '1'
+  } catch {
+    S.paneSwap = false
+  }
+  bindEvents()
+  try {
+    const st = await api('state')
+    S.projects = st.projects || []
+    S.currentId = st.currentId
+    S.settings = st.settings || {}
+    if (S.currentId && S.projects.some((p) => p.id === S.currentId)) {
+      await loadProject(S.currentId)
+    } else {
+      clearProject()
+    }
+  } catch (err) {
+    toast(err.message, true)
+    clearProject()
+  }
+  setInterval(pollTrial, 2500)
+}
+
+async function loadProject(id, { remember = true } = {}) {
+  const v = await api('project/get', { id })
+  S.project = v.project
+  S.report = v.report
+  S.lastReport = v.lastReport || null
+  S.score = v.score
+  S.gate = v.gate
+  S.currentId = id
+  if (remember) {
+    await api('project/current', { id }).catch(() => {})
+  }
+  const open = openRoundOf(S.project)
+  const latest = latestRoundOf(S.project)
+  S.viewRound = (open ?? latest)?.n ?? null
+  S.creatorSeen = 0
+  S.roundSeen = 0
+  S.reportSeenKey = null
+  S.standardOpen = false
+  S.originalChanged = false
+  S.files = { tree: [], path: null, content: '', saved: '' }
+  S.drafts = { creator: '', tester: '' }
+  $('#creator-input').value = ''
+  $('#tester-input').value = ''
+  await refreshTranscripts()
+  await checkOriginal()
+  renderAll()
+  const st = await api('state').catch(() => null)
+  if (st) {
+    S.projects = st.projects || []
+    S.settings = st.settings || {}
+  }
+  renderHistoryLists()
+}
+
+async function refreshProject({ keepView = false } = {}) {
+  if (!S.project) return
+  const v = await api('project/get', { id: S.project.id })
+  S.project = v.project
+  S.report = v.report
+  S.lastReport = v.lastReport || null
+  S.score = v.score
+  S.gate = v.gate
+  if (!keepView) {
+    const open = openRoundOf(S.project)
+    const latest = latestRoundOf(S.project)
+    S.viewRound = (open ?? latest)?.n ?? null
+  }
+  await refreshTranscripts()
+  renderAll()
+  const st = await api('state').catch(() => null)
+  if (st) {
+    S.projects = st.projects || []
+    S.settings = st.settings || {}
+  }
+  renderHistoryLists()
+}
+
+async function refreshTranscripts() {
+  const id = S.project?.id
+  if (!id) return
+  const c = await api('creator/transcript', { id }).catch(() => null)
+  if (c) S.creatorBlocks = c.blocks || []
+  if (S.viewRound != null) {
+    const b = await api('round/blocks', { id, round: S.viewRound }).catch(() => null)
+    if (b) {
+      S.roundBlocks = b.blocks || []
+      S.roundText = b.text || ''
+    }
+  } else {
+    S.roundBlocks = []
+    S.roundText = ''
+  }
+}
+
+async function checkOriginal() {
+  S.originalChanged = false
+  if (!S.project) return
+  if (S.project.origin?.type !== 'existing' || S.project.origin?.movedOut === true) return
+  try {
+    const v = await api('project/original-status', { id: S.project.id })
+    S.originalChanged = v?.changed === true
+    S.originalName = v?.originalName || S.project.origin?.originalName || ''
+  } catch {
+    S.originalChanged = false
+  }
+}
+
+function clearProject() {
+  S.project = null
+  S.report = null
+  S.lastReport = null
+  S.score = null
+  S.gate = null
+  S.creatorBlocks = []
+  S.roundBlocks = []
+  S.roundText = ''
+  S.viewRound = null
+  S.currentId = null
+  S.originalChanged = false
+  renderAll()
+}
+
+/* ── rendering ─────────────────────────────────────────── */
+
+function renderAll() {
+  renderTopbar()
+  renderMainVisible()
+  if (!S.project) return
+  renderCreatorHead()
+  renderCreatorNotice()
+  renderCreatorStream()
+  renderTesterHead()
+  renderTesterStream()
+  renderTesterControls()
+}
+
+function renderTopbar() {
+  const p = S.project
+  const steps = ['写', '试', '判', '改', '发']
+  const cur = currentStep()
+  $('#flow').innerHTML = steps
+    .map((s, i) => `<span class="flow-step${s === cur ? ' on' : ''}">${s}</span>${i < 4 ? '<span class="flow-arrow" aria-hidden="true">›</span>' : ''}`)
+    .join('')
+
+  const meta = []
+  if (p) {
+    meta.push(`<button class="meta-btn" type="button" data-action="versions" title="版本档案">${esc(p.displayName)} · v${p.currentVersion || 0}</button>`)
+    meta.push('<span class="sep">·</span>')
+    meta.push(p.status === 'published'
+      ? `<span class="pill blue">已发布 v${p.publishedVersion ?? p.currentVersion}</span>`
+      : '<span>草稿中</span>')
+    meta.push('<span class="sep">·</span>')
+    if (S.score?.aligned) {
+      meta.push(`<button class="meta-btn" type="button" data-action="scroll-report" title="最近一份验收报告">${S.score.passed}/${S.score.total}</button>`)
+    } else {
+      meta.push('<span>还没试过</span>')
+    }
+  }
+  $('#top-meta').innerHTML = meta.join('')
+
+  const has = Boolean(p)
+  $('#btn-swap').disabled = !has
+  $('#btn-publish').disabled = !has
+  $('#btn-files').disabled = !has
+}
+
+function renderMainVisible() {
+  const has = Boolean(S.project)
+  $('#empty').hidden = has
+  $('#creator').hidden = !has
+  $('#tester').hidden = !has
+  $('#splitter').hidden = !has
+  $('#main').classList.toggle('is-swapped', S.paneSwap)
+  $('#creator').style.flexGrow = String(S.paneGrow[0])
+  $('#tester').style.flexGrow = String(S.paneGrow[1])
+}
+
+function renderCreatorHead() {
+  const p = S.project
+  if (!p) return
+  const state = $('#creator-state')
+  state.textContent = p.status === 'published' ? `已发布 v${p.publishedVersion ?? p.currentVersion}` : '草稿中'
+  state.classList.toggle('blue', p.status === 'published')
+
+  const items = p.standard?.items || []
+  const sc = S.score
+  $('#standard-summary').textContent = sc?.aligned
+    ? `达标标准 · ${items.length} 条 · ${sc.passed}/${sc.total} 通过`
+    : `达标标准 · ${items.length} 条`
+  $('#standard-toggle').setAttribute('aria-expanded', S.standardOpen ? 'true' : 'false')
+  const list = $('#standard-list')
+  list.hidden = !S.standardOpen
+  if (S.standardOpen) renderStandardList()
+}
+
+function renderStandardList() {
+  const items = S.project?.standard?.items || []
+  const verdicts = S.score?.verdicts || {}
+  $('#standard-list').innerHTML = items.length
+    ? items
+        .map((it) => {
+          const r = verdicts[it.id]
+          const mark = r === 'pass' ? '✓' : r === 'fail' ? '✗' : '—'
+          const cls = r === 'pass' ? 'pass' : r === 'fail' ? 'fail' : r === 'unknown' ? 'unknown' : 'none'
+          return `<div class="standard-row"><span class="mark ${cls}" aria-label="${r === 'pass' ? '通过' : r === 'fail' ? '未通过' : '未判'}">${mark}</span><span class="id">${esc(it.id)}</span><span class="txt">${esc(it.text)}</span></div>`
+        })
+        .join('')
+    : '<div class="chat-empty">还没有达标标准。对创造者说「先拟标准」。</div>'
+}
+
+function renderCreatorNotice() {
+  const el = $('#creator-notice')
+  if (!S.project) {
+    el.hidden = true
+    return
+  }
+  if (S.originalChanged) {
+    el.hidden = false
+    el.innerHTML = `原版 skill 的文件被改动过（体检前的底是 v1）<button class="link-btn" type="button" data-action="restore-original">还原原版</button>`
+  } else {
+    el.hidden = true
+    el.innerHTML = ''
+  }
+}
+
+function blockHtml(b, isNew) {
+  if (!b) return ''
+  if (b.kind === 'user') {
+    return `<div class="msg user${isNew ? ' is-new' : ''}"><div class="bubble user">${esc(b.text)}</div></div>`
+  }
+  if (b.kind === 'assistant') {
+    return `<div class="msg assistant${isNew ? ' is-new' : ''}"><div class="bubble assistant">${esc(b.text)}</div></div>`
+  }
+  if (b.kind === 'tool') {
+    const args = String(b.args || '').replace(/\s+/g, ' ').slice(0, 140)
+    const state = b.failed
+      ? '<span class="tool-state fail">失败</span>'
+      : b.done
+        ? '<span class="tool-state">完成</span>'
+        : '<span class="tool-state">进行中…</span>'
+    const result = b.result ? `<pre class="tool-result">${esc(b.result)}</pre>` : ''
+    return `<details class="tool-row${isNew ? ' is-new' : ''}"><summary>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9l-3 3 3 3"/><path d="M16 9l3 3-3 3"/></svg>
+      <span class="tool-name">${esc(b.name || 'tool')}</span>
+      <span class="tool-args">${esc(args)}</span>${state}</summary>${result}</details>`
+  }
+  return ''
+}
+
+function reportCardHtml(fresh, stale = false) {
+  const r = stale ? S.lastReport : S.report
+  if (!r) return ''
+  const standardItems = Array.isArray(r.standardItems) && r.standardItems.length > 0
+    ? r.standardItems
+    : (S.project?.standard?.items || [])
+  const byId = new Map(standardItems.map((it) => [it.id, it]))
+  const verdicts = Array.isArray(r.verdicts) ? r.verdicts : []
+  const total = Number.isFinite(r.total) ? r.total : verdicts.length
+  const passed = Number.isFinite(r.passed) ? r.passed : verdicts.filter((v) => v.result === 'pass').length
+  const pct = total > 0 ? Math.round((passed / total) * 100) : 0
+  const offset = Math.max(0, 100 - pct)
+
+  const rows = verdicts
+    .map((v, i) => {
+      const text = byId.get(v.id)?.text || v.id
+      const res = v.result === 'pass' ? 'pass' : v.result === 'fail' ? 'fail' : 'unknown'
+      const resLabel = res === 'pass' ? '通过' : res === 'fail' ? '未通过' : '判不了'
+      const resCls = res === 'pass' ? 'pass' : res === 'fail' ? 'fail' : 'unknown'
+      const mark = res === 'pass'
+        ? `<svg class="v-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="M5 12.6l4.4 4.4L19 6.6"/></svg>`
+        : res === 'fail'
+          ? `<svg class="v-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path pathLength="1" d="M6 6l12 12"/><path pathLength="1" d="M18 6L6 18"/></svg>`
+          : `<svg class="v-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path pathLength="1" d="M5 12h14"/></svg>`
+      const evidence = v.evidence ? `<details class="v-ev"><summary>看证据</summary><span class="v-evidence">${esc(v.evidence)}</span></details>` : ''
+      return `<div class="verdict" style="--i:${i}">${mark}<span class="v-txt">${esc(text)}${evidence}</span><span class="v-res ${resCls}">${resLabel}</span></div>`
+    })
+    .join('')
+
+  const notes = r.notes ? `<div class="report-notes">${esc(r.notes)}</div>` : ''
+  const canVariant = S.project?.origin?.type === 'existing' && S.project?.origin?.movedOut !== true
+
+  return `<div class="report-card${fresh ? ' is-new' : ''}" id="report-card">
+    <div class="report-head">
+      <div>
+        <div class="report-title">第 ${r.round} 轮验收报告</div>
+        <div class="report-sub">用 v${r.version} · ${total} 条标准</div>
+      </div>
+      <div class="score" aria-label="${passed}/${total} 通过">
+        <svg width="68" height="68" viewBox="0 0 68 68" aria-hidden="true">
+          <circle class="score-ring-track" cx="34" cy="34" r="29" fill="none" stroke-width="4"/>
+          <circle class="score-ring" cx="34" cy="34" r="29" fill="none" stroke-width="4" pathLength="100" style="stroke-dashoffset:${offset}"/>
+        </svg>
+        <span class="score-num">${passed}</span><span class="score-total">/${total}</span>
+      </div>
+    </div>
+    ${stale ? `<div class="report-stale">当前版本已是 v${S.project.currentVersion}，下面这份是 v${r.version} 的旧报告，仅供翻看。</div>` : ''}
+    <div class="verdicts">${rows}</div>
+    ${notes}
+    <div class="report-foot">
+      <button class="link-btn" type="button" data-action="view-round" data-round="${r.round}">看这轮试验记录</button>
+      <button class="link-btn" type="button" data-action="open-files">看 v${r.version} 的 skill</button>
+      ${canVariant ? '<button class="link-btn" type="button" data-action="make-variant">做个变种</button>' : ''}
+    </div>
+  </div>`
+}
+
+function setStream(el, html) {
+  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 100
+  el.innerHTML = html
+  if (nearBottom) el.scrollTop = el.scrollHeight
+}
+
+function renderCreatorStream() {
+  const el = $('#creator-stream')
+  const blocks = S.creatorBlocks
+  const parts = blocks.map((b, i) => blockHtml(b, i >= S.creatorSeen))
+  let reportHtml = ''
+  const shownReport = S.report || S.lastReport
+  if (shownReport) {
+    const key = `${shownReport.round}:${shownReport.version}:${shownReport.standardRevision}:${shownReport.id}:${S.report ? 'aligned' : 'stale'}`
+    const fresh = key !== S.reportSeenKey
+    S.reportSeenKey = key
+    reportHtml = reportCardHtml(fresh, !S.report)
+  }
+  S.creatorSeen = blocks.length
+  const empty = '<div class="chat-empty">说说你想做个什么 skill；创造者会写稿，并替它拟一套达标标准。</div>'
+  setStream(el, parts.join('') + reportHtml || empty)
+}
+
+function renderTesterHead() {
+  const p = S.project
+  if (!p) return
+  const open = openRoundOf(p)
+  const viewRound = findRound(p, S.viewRound)
+  const pill = $('#round-pill')
+  if (!viewRound) {
+    pill.textContent = '还没有轮次 ▾'
+  } else {
+    const st = viewRound.status === 'open'
+      ? `试的是 v${viewRound.version}`
+      : viewRound.status === 'accepted'
+        ? `已验收 · v${viewRound.version}`
+        : `已作废 · v${viewRound.version}`
+    pill.textContent = `第 ${viewRound.n} 轮 · ${st} ▾`
+  }
+
+  const notice = $('#tester-notice')
+  let nhtml = ''
+  if (viewRound && open && viewRound.n !== open.n) {
+    nhtml = `正在看第 ${viewRound.n} 轮（只读）<button class="link-btn" type="button" data-action="view-current-round">回到当前轮</button>`
+  } else if (p.currentVersion > 0 && open && p.currentVersion > open.version) {
+    nhtml = `新版 v${p.currentVersion} 已就绪，下一轮生效`
+  } else if (p.currentVersion > 0 && !open) {
+    const latest = latestRoundOf(p)
+    if (latest && p.currentVersion > latest.version) nhtml = `新版 v${p.currentVersion} 已就绪，下一轮生效`
+  }
+  notice.hidden = !nhtml
+  notice.innerHTML = nhtml
+
+  const latest = latestRoundOf(p)
+  $('#btn-reopen').hidden = !(open && S.viewRound === open.n)
+  $('#tester-round-note').textContent = open
+    ? `当前第 ${open.n} 轮 · 试 v${open.version}`
+    : latest
+      ? `最近一轮：第 ${latest.n} 轮（${latest.status === 'accepted' ? '已验收' : latest.status === 'void' ? '已作废' : '进行中'}）`
+      : '还没有轮次'
+}
+
+function renderTesterStream() {
+  const el = $('#tester-stream')
+  const blocks = S.roundBlocks
+  const p = S.project
+  let html = ''
+  if (blocks.length > 0) {
+    html = blocks.map((b, i) => blockHtml(b, i >= S.roundSeen)).join('')
+  } else if (S.roundText) {
+    html = `<pre class="transcript-text">${esc(S.roundText)}</pre>`
+  } else if (!p || (p.currentVersion || 0) < 1) {
+    html = '<div class="chat-empty">等第一版出来，这里开第一轮。</div>'
+  } else if (S.viewRound == null) {
+    html = '<div class="chat-empty">还没有轮次。点右下角开第一轮。</div>'
+  } else {
+    html = '<div class="chat-empty">这一轮还没有对话。在下面输入，像平常一样用就行。</div>'
+  }
+  S.roundSeen = blocks.length
+  setStream(el, html)
+}
+
+function renderTesterControls() {
+  const p = S.project
+  if (!p) return
+  const open = openRoundOf(p)
+  const btn = $('#tester-accept')
+  const busy = S.busy.accept || S.busy.round
+
+  btn.disabled = false
+  if (busy) {
+    btn.disabled = true
+    btn.innerHTML = `<span class="spin" aria-hidden="true"></span>验收中…`
+  } else if ((p.currentVersion || 0) < 1) {
+    btn.disabled = true
+    btn.textContent = '等第一版出来'
+  } else if (open) {
+    btn.disabled = false
+    btn.textContent = '验收这一轮'
+  } else {
+    const latest = latestRoundOf(p)
+    btn.disabled = false
+    if (!latest) btn.textContent = '开始第一轮'
+    else if (p.currentVersion > latest.version) btn.textContent = `下一轮 · v${p.currentVersion}`
+    else btn.textContent = '下一轮'
+  }
+
+  const input = $('#tester-input')
+  const canChat = Boolean(open && S.viewRound === open.n)
+  input.disabled = !canChat
+  input.placeholder = canChat
+    ? '向试验田发送消息…'
+    : open
+      ? '正在看旧轮次，回到当前轮再发消息'
+      : (p.currentVersion || 0) < 1
+        ? '等创造者写出第一版，这里会自动开第一轮'
+        : '这一轮已结束，点「下一轮」继续试'
+}
+
+/* ── actions: creator & tester ─────────────────────────── */
+
+function updateCreatorBusy() {
+  const btn = $('#creator-send')
+  const input = $('#creator-input')
+  btn.disabled = S.busy.creator
+  input.disabled = S.busy.creator
+  btn.innerHTML = S.busy.creator
+    ? '<span class="spin" aria-hidden="true"></span>'
+    : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>'
+}
+
+async function sendCreator() {
+  if (!S.project || S.busy.creator) return
+  const input = $('#creator-input')
+  const text = (input.value || '').trim()
+  if (!text) return
+  S.busy.creator = true
+  S.drafts.creator = ''
+  input.value = ''
+  autoGrow(input)
+  updateCreatorBusy()
+  S.creatorBlocks = [...S.creatorBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
+  renderCreatorStream()
+  try {
+    await api('creator/message', { id: S.project.id, text })
+    await refreshProject()
+  } catch (err) {
+    toast(err.message, true)
+  } finally {
+    S.busy.creator = false
+    updateCreatorBusy()
+    renderTesterControls()
+    renderTopbar()
+  }
+}
+
+async function sendTester() {
+  if (!S.project) return
+  const input = $('#tester-input')
+  const text = (input.value || '').trim()
+  if (!text) return
+  const open = openRoundOf(S.project)
+  if (!open) return
+  S.drafts.tester = ''
+  input.value = ''
+  autoGrow(input)
+  try {
+    await api('round/prompt', { id: S.project.id, text })
+    S.roundBlocks = [...S.roundBlocks, { kind: 'user', text, seq: `local-${Date.now()}` }]
+    S.roundSeen = S.roundBlocks.length
+    renderTesterStream()
+  } catch (err) {
+    toast(err.message, true)
+  }
+}
+
+async function onAcceptClick() {
+  if (!S.project || S.busy.accept || S.busy.round) return
+  const open = openRoundOf(S.project)
+  if (open) await acceptRound()
+  else await nextRound()
+}
+
+async function acceptRound() {
+  S.busy.accept = true
+  renderTopbar()
+  renderTesterControls()
+  try {
+    const v = await api('round/accept', { id: S.project.id })
+    await refreshProject()
+    if (v.report) toast(`第 ${v.report.round} 轮验收完成：${v.report.passed}/${v.report.total} 通过`)
+    else toast('验收完成')
+  } catch (err) {
+    toast(err.message, true)
+  } finally {
+    S.busy.accept = false
+    renderTopbar()
+    renderTesterControls()
+    renderCreatorHead()
+    renderCreatorStream()
+  }
+}
+
+async function nextRound() {
+  if (!S.project) return
+  S.busy.round = true
+  renderTesterControls()
+  try {
+    await api('round/next', { id: S.project.id })
+    await refreshProject()
+  } catch (err) {
+    toast(err.message, true)
+  } finally {
+    S.busy.round = false
+    renderTesterControls()
+    renderTopbar()
+  }
+}
+
+function reopenRound() {
+  if (!S.project) return
+  confirmModal('重开本轮', '这一轮会作废（旧会话留一份只读档），同版本开一轮新的。', '重开本轮', async () => {
+    await api('round/reopen', { id: S.project.id })
+    await refreshProject()
+    toast('已重开本轮')
+  })
+}
+
+async function pollTrial() {
+  if (!S.project || S.busy.accept || S.busy.creator) return
+  if (document.hidden) return
+  if (S.viewRound == null) return
+  const b = await api('round/blocks', { id: S.project.id, round: S.viewRound }).catch(() => null)
+  if (!b) return
+  const nextBlocks = b.blocks || []
+  const nextText = b.text || ''
+  const changed = JSON.stringify(nextBlocks) !== JSON.stringify(S.roundBlocks) || nextText !== S.roundText
+  if (changed) {
+    S.roundBlocks = nextBlocks
+    S.roundText = nextText
+    renderTesterStream()
+  }
+}
+
+async function selectRound(n) {
+  if (!S.project) return
+  S.viewRound = n
+  S.roundSeen = 0
+  await refreshTranscripts()
+  renderTesterHead()
+  renderTesterStream()
+  renderTesterControls()
+  closeModal()
+}
+
+async function openRoundPicker() {
+  if (!S.project) return
+  const rounds = [...(S.project.rounds || [])].sort((a, b) => b.n - a.n)
+  const rows = rounds.length
+    ? rounds
+        .map((r) => {
+          const st = r.status === 'open' ? '进行中' : r.status === 'accepted' ? '已验收' : '已作废'
+          const current = r.n === S.viewRound ? '（正在看）' : ''
+          return `<div class="round-row">
+            <b>第 ${r.n} 轮</b>
+            <div class="v-note">试的是 v${r.version} · ${st}${current}</div>
+            <button class="link-btn" type="button" data-action="view-round" data-round="${r.n}">查看</button>
+          </div>`
+        })
+        .join('')
+    : '<div class="chat-empty">还没有轮次。</div>'
+  openModal(modalShell('轮次', '每一轮 = 一次试验会话；点「查看」翻旧轮（只读）。', `<div>${rows}</div>`, '<button class="tbtn" type="button" data-action="modal-close">关闭</button>'))
+}
+
+function openVersions() {
+  if (!S.project) return
+  const versions = [...(S.project.versions || [])].sort((a, b) => b.n - a.n)
+  const rows = versions.length
+    ? versions
+        .map((v) => {
+          const cur = v.n === S.project.currentVersion ? ' · 当前' : ''
+          return `<div class="version-row">
+            <b>v${v.n}${cur}</b>
+            <div class="v-note">${esc(v.changeNote || '（没有说明）')}</div>
+            <span class="v-time">${esc(fmtTime(v.createdAt))}</span>
+            <button class="link-btn" type="button" data-action="from-version" data-version="${v.n}">拿这版重开试验</button>
+          </div>`
+        })
+        .join('')
+    : '<div class="chat-empty">还没有版本。</div>'
+  openModal(modalShell('版本档案', '每改一版存一版；拿某版重开试验会把它写回目录并记成新版本。', `<div>${rows}</div>`, '<button class="tbtn" type="button" data-action="modal-close">关闭</button>'))
+}
+
+function confirmFromVersion(n) {
+  confirmModal('拿这版重开试验', `会把 v${n} 的文件写回技能目录（记成新版本），并开一轮新试验；进行中的轮次会作废。`, '重开', async () => {
+    await api('round/from-version', { id: S.project.id, version: n })
+    await refreshProject()
+    toast(`已回退到 v${n} 重开试验`)
+  })
+}
+
+function scrollToReport() {
+  const card = document.getElementById('report-card')
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
+/* ── history / inventory / projects ────────────────────── */
+
+async function openHistory() {
+  showScrim(true)
+  $('#history-drawer').hidden = false
+  await loadInventory()
+  renderHistoryLists()
+  $('#history-search').focus()
+}
+
+async function loadInventory() {
+  try {
+    const v = await api('inventory/list')
+    S.inventory = v.skills || []
+  } catch {
+    S.inventory = []
+  }
+}
+
+function renderHistoryLists() {
+  const q = (S.historyQuery || '').toLowerCase()
+
+  const projects = S.projects.filter((p) => {
+    if (!q) return true
+    return p.displayName.toLowerCase().includes(q) || p.skillName.toLowerCase().includes(q)
+  })
+  $('#project-list').innerHTML = projects.length
+    ? projects
+        .map((p) => {
+          const score = p.aligned ? `${p.passed}/${p.total}` : '—'
+          const cls = p.aligned && p.total > 0 && p.passed === p.total ? 'ok' : ''
+          const del = p.status !== 'published' ? `<button class="row-del" type="button" data-action="delete-project" data-id="${esc(p.id)}" title="删除草稿" aria-label="删除草稿">✕</button>` : ''
+          return `<div class="list-row${p.id === S.currentId ? ' is-current' : ''}" data-action="open-project" data-id="${esc(p.id)}" role="button" tabindex="0">
+            <div class="list-main">
+              <div class="list-title">${esc(p.displayName)}</div>
+              <div class="list-sub">v${p.currentVersion} · ${p.status === 'published' ? '已发布' : '草稿中'} · ${p.rounds} 轮</div>
+            </div>
+            <span class="list-side ${cls}">${score}</span>
+            ${del}
+          </div>`
+        })
+        .join('')
+    : '<div class="chat-empty">还没有造过的 skill。</div>'
+
+  const skills = S.inventory.filter((s) => {
+    if (!q) return true
+    return String(s.name || '').toLowerCase().includes(q) || String(s.description || '').toLowerCase().includes(q)
+  })
+  $('#inventory-list').innerHTML = skills.length
+    ? skills
+        .map((s) => {
+          const hasProject = S.projects.some((p) => p.skillName === s.name)
+          return `<div class="list-row" data-action="import-skill" data-name="${esc(s.name)}" role="button" tabindex="0">
+            <div class="list-main">
+              <div class="list-title">${esc(s.name)}</div>
+              <div class="list-sub">${esc(s.description || '（没有描述）')}</div>
+            </div>
+            <span class="list-side">${hasProject ? '在造' : s.writable ? '可写' : '只读'}</span>
+          </div>`
+        })
+        .join('')
+    : '<div class="chat-empty">没有匹配的 skill。</div>'
+}
+
+async function switchProject(id) {
+  if (!id) return
+  closeAllDrawers()
+  try {
+    await loadProject(id)
+  } catch (err) {
+    toast(err.message, true)
+  }
+}
+
+function deleteProjectFlow(id) {
+  const p = S.projects.find((x) => x.id === id)
+  if (!p) return
+  confirmModal('删除草稿', `确定删除草稿「${p.displayName}」吗？它在本机技能库里的草稿目录会被移进回收站，之后可以重新建同名。`, '删除', async () => {
+    await api('project/delete', { id })
+    const st = await api('state')
+    S.projects = st.projects || []
+    S.settings = st.settings || {}
+    if (S.currentId === id) {
+      clearProject()
+    }
+    renderTopbar()
+    renderHistoryLists()
+    toast('已删除草稿')
+  })
+}
+
+async function importSkill(name) {
+  if (!name) return
+  const existing = S.projects.find((p) => p.skillName === name)
+  if (existing) {
+    await switchProject(existing.id)
+    return
+  }
+  const item = S.inventory.find((s) => s.name === name)
+  const desc = item && item.writable === false
+    ? `「${name}」是只读的（内置/插件自带），会复制成一份可写的草稿来体检，原版不动。`
+    : `把「${name}」拉进工位体检：先读它、拟标准，再开第 1 轮。`
+  confirmModal('拉进来体检？', desc, '拉进来', async () => {
+    const v = await api('project/import', { skillName: name })
+    closeAllDrawers()
+    await loadProject(v.project.id)
+    toast(v.copiedFrom ? `已复制为 ${v.project.skillName} 并拉进来` : '已拉进来')
+  })
+}
+
+function openVariant() {
+  if (!S.project) return
+  const original = S.project.origin?.originalName || S.project.skillName
+  const def = `${original}-variant`
+  openModal(modalShell(
+    '做个变种',
+    `原版「${original}」会从技能库挪进旧版存放区备份，变种用新名字进技能库开始迭代。发布时再选「取代原版」或「与原版共存」。`,
+    `<div class="field"><label for="var-name">变种的新名字（目录名，kebab-case）</label><input id="var-name" value="${esc(def)}" autocomplete="off"></div>`,
+    '<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="variant-submit">建立变种</button>',
+  ))
+  const input = $('#var-name')
+  if (input) input.focus()
+}
+
+async function submitVariant() {
+  const newName = ($('#var-name')?.value || '').trim()
+  if (!newName) {
+    toast('变种要用新名字', true)
+    return
+  }
+  const v = await api('project/variant', { id: S.project.id, newName })
+  closeModal()
+  await refreshProject()
+  toast(`变种已建立：${v.project.skillName}`)
+}
+
+function restoreOriginal() {
+  confirmModal('还原原版', '把体检前那份底（v1）写回技能目录，记为当前版本。', '还原', async () => {
+    await api('project/restore-original', { id: S.project.id })
+    await refreshProject()
+    S.originalChanged = false
+    renderCreatorNotice()
+    toast('已还原原版')
+  })
+}
+
+/* ── files drawer ──────────────────────────────────────── */
+
+async function openFiles() {
+  if (!S.project) return
+  showScrim(true)
+  $('#files-drawer').hidden = false
+  await loadFileTree()
+  if (!S.files.path) {
+    const first = S.files.tree.find((f) => f.path === 'SKILL.md') || S.files.tree[0]
+    if (first) await openFile(first.path).catch(() => {})
+  }
+  renderFiles()
+}
+
+async function loadFileTree() {
+  try {
+    const v = await api('file/tree', { id: S.project.id })
+    S.files.tree = v.files || []
+  } catch {
+    S.files.tree = []
+  }
+}
+
+async function openFile(path) {
+  if (!S.project || !path) return
+  const v = await api('file/read', { id: S.project.id, path })
+  S.files.path = path
+  S.files.content = v.content ?? ''
+  S.files.saved = S.files.content
+  renderFiles()
+}
+
+function renderFileDirty() {
+  const dirty = S.files.path && S.files.content !== S.files.saved
+  $('#file-dirty').textContent = dirty ? '有未保存的改动' : S.files.path ? '已保存' : ''
+}
+
+function renderFiles() {
+  const tree = $('#file-tree')
+  tree.innerHTML = S.files.tree.length
+    ? S.files.tree
+        .map((f) => `<button class="file-item${f.path === S.files.path ? ' is-active' : ''}" type="button" data-action="file-open" data-path="${esc(f.path)}">${esc(f.path)}</button>`)
+        .join('')
+    : '<div class="chat-empty">还没有文件</div>'
+  $('#file-path').textContent = S.files.path || '选择文件'
+  const ta = $('#file-content')
+  ta.value = S.files.content
+  ta.disabled = !S.files.path
+  renderFileDirty()
+  $('#file-save').disabled = !S.files.path || S.busy.file
+  $('#file-delete').disabled = !S.files.path
+}
+
+async function saveFile() {
+  if (!S.project || !S.files.path) return
+  S.files.content = $('#file-content').value
+  S.busy.file = true
+  renderFiles()
+  try {
+    const v = await api('file/save', { id: S.project.id, path: S.files.path, content: S.files.content })
+    S.files.saved = S.files.content
+    await refreshProject({ keepView: true })
+    await loadFileTree()
+    renderFiles()
+    toast(v.version ? `已保存，记为 v${v.version.n}` : '没有变化')
+  } catch (err) {
+    toast(err.message, true)
+  } finally {
+    S.busy.file = false
+    renderFiles()
+  }
+}
+
+function deleteFile() {
+  if (!S.project || !S.files.path) return
+  const path = S.files.path
+  confirmModal('删除文件', `确定删除 ${path} 吗？会记成一个新版本。`, '删除', async () => {
+    await api('file/delete', { id: S.project.id, path })
+    S.files.path = null
+    S.files.content = ''
+    S.files.saved = ''
+    await refreshProject({ keepView: true })
+    await loadFileTree()
+    renderFiles()
+    toast('已删除')
+  })
+}
+
+function openNewFile() {
+  if (!S.project) return
+  openModal(modalShell(
+    '新建文件',
+    '输入相对 skill 目录的路径，例如 references/notes.md。保存后会记成一个新版本。',
+    '<div class="field"><label for="nf-path">文件路径</label><input id="nf-path" placeholder="references/notes.md" autocomplete="off"></div>',
+    '<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="newfile-submit">建立并编辑</button>',
+  ))
+  const input = $('#nf-path')
+  if (input) input.focus()
+}
+
+async function submitNewFile() {
+  const path = ($('#nf-path')?.value || '').trim()
+  if (!path) {
+    toast('先写个文件路径', true)
+    return
+  }
+  S.files.path = path
+  S.files.content = ''
+  S.files.saved = ''
+  closeModal()
+  renderFiles()
+  $('#file-content').focus()
+}
+
+/* ── publish ───────────────────────────────────────────── */
+
+async function openPublish() {
+  if (!S.project) return
+  try {
+    const preview = await api('publish/preview', { id: S.project.id })
+    S.publish = {
+      preview,
+      mode: preview.variant ? 'replace' : null,
+      skillName: preview.fields?.skillName || S.project.skillName,
+      description: preview.fields?.description ?? S.project.description,
+    }
+    renderPublishModal()
+  } catch (err) {
+    toast(err.message, true)
+  }
+}
+
+function renderPublishModal() {
+  const pub = S.publish
+  if (!pub) return
+  const preview = pub.preview
+  const gate = preview.gate || {}
+  const variant = preview.variant
+  const warn = gate.ok ? '' : (gate.message || '最近一轮未全过，或还没试过')
+  const modes = variant
+    ? `<div class="field"><label>变种怎么处理原版</label>
+        <div class="choice-row">
+          <button class="choice${pub.mode === 'replace' ? ' is-on' : ''}" type="button" data-action="publish-mode" data-mode="replace">
+            <b>取代原版</b><span>变种接管原版名字；原版留在存放区（可还原）</span>
+          </button>
+          <button class="choice${pub.mode === 'coexist' ? ' is-on' : ''}" type="button" data-action="publish-mode" data-mode="coexist">
+            <b>与原版共存</b><span>原版挪回技能库；变种保留自己的新名字</span>
+          </button>
+        </div>
+      </div>`
+    : ''
+  const body = `${modes}
+    <div class="field"><label for="pub-name">名字（目录名）</label><input id="pub-name" value="${esc(pub.skillName)}" autocomplete="off"${variant && pub.mode === 'replace' ? ' disabled' : ''}></div>
+    <div class="field"><label for="pub-desc">一句话描述（日常会话里判断要不要想起它）</label><textarea id="pub-desc" rows="3">${esc(pub.description || '')}</textarea></div>
+    ${warn ? `<div class="modal-warn">${esc(warn)}</div>` : ''}
+    <p class="modal-sub">发布后：本地技能库状态改为「已发布」，并自动同步一次 GitHub（如果已配置）。</p>
+    <div class="modal-actions">
+      <button class="tbtn" type="button" data-action="modal-close">再改改</button>
+      <button class="tbtn primary" type="button" data-action="publish-confirm"${S.busy.publish ? ' disabled' : ''}>${S.busy.publish ? '发布中…' : '确认发布'}</button>
+    </div>`
+  const html = `<div class="modal-overlay">
+    <div class="modal-scrim" data-action="modal-close"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="发布">
+      <h2>发布 · ${esc(S.project.displayName)}</h2>
+      <p class="modal-sub">当前版本 v${preview.version}${pub.mode === 'replace' ? ` · 将用原版名字 ${esc(preview.variant.originalName)}` : ''}</p>
+      ${body}
+    </div>
+  </div>`
+  $('#modal-root').innerHTML = html
+}
+
+async function submitPublish() {
+  const pub = S.publish
+  if (!pub || S.busy.publish) return
+  S.publish.skillName = ($('#pub-name')?.value || '').trim()
+  S.publish.description = ($('#pub-desc')?.value || '').trim()
+  S.busy.publish = true
+  renderPublishModal()
+  try {
+    const body = { id: S.project.id, skillName: S.publish.skillName, description: S.publish.description }
+    if (pub.preview.variant) body.mode = pub.mode || 'replace'
+    const v = await api('publish', body)
+    S.busy.publish = false
+    S.publish = null
+    closeModal()
+    await refreshProject()
+    const sync = v.sync || {}
+    if (sync.status === 'failed') toast(`已发布；GitHub 推送失败：${sync.message || '看设置'}`, true)
+    else if (sync.status === 'synced') toast('已发布，并同步到 GitHub')
+    else if (sync.status === 'unconfigured') toast('已发布（还没配置 GitHub 仓库，未同步）')
+    else toast('已发布')
+  } catch (err) {
+    S.busy.publish = false
+    renderPublishModal()
+    toast(err.message, true)
+  }
+}
+
+/* ── new project / settings ────────────────────────────── */
+
+function openNewProject() {
+  openModal(modalShell(
+    '新造一个 skill',
+    '给它起个名字；skill 名是目录名（小写字母、数字、连字符）。留空会自动生成。',
+    `<div class="field"><label for="np-name">显示名</label><input id="np-name" placeholder="例如：旅行规划师" autocomplete="off"></div>
+     <div class="field"><label for="np-skill">skill 名（目录名，可留空）</label><input id="np-skill" placeholder="travel-planner" autocomplete="off"></div>
+     <div class="field"><label for="np-desc">一句话描述（给自己看）</label><input id="np-desc" placeholder="把旅行需求变成可执行行程" autocomplete="off"></div>`,
+    '<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="new-project-submit">建立工位</button>',
+  ))
+  const input = $('#np-name')
+  if (input) input.focus()
+}
+
+async function submitNewProject() {
+  const displayName = ($('#np-name')?.value || '').trim()
+  const skillName = ($('#np-skill')?.value || '').trim()
+  const description = ($('#np-desc')?.value || '').trim()
+  const body = {}
+  if (displayName) body.displayName = displayName
+  if (skillName) body.skillName = skillName
+  if (description) body.description = description
+  const v = await api('project/create', body)
+  closeModal()
+  await loadProject(v.project.id)
+  toast('工位建好了，对创造者说说你想做什么')
+}
+
+function openSettings() {
+  const s = S.settings || {}
+  const role = (key) => s.roles?.[key] || {}
+  const roleRow = (key, label) => `<div class="field"><label>${label} 模型（留空 = 跟随全局默认）</label>
+    <div style="display:flex;gap:6px">
+      <input id="st-role-${key}-provider" placeholder="provider" value="${esc(role(key).provider || '')}" autocomplete="off">
+      <input id="st-role-${key}-model" placeholder="model" value="${esc(role(key).model || '')}" autocomplete="off">
+    </div></div>`
+  const body = `<div class="field"><label for="st-gh-repo">GitHub 仓库目录（本地 clone 路径）</label><input id="st-gh-repo" value="${esc(s.github?.repoDir || '')}" placeholder="例如 D:\\my-skills-repo" autocomplete="off"></div>
+    <div class="field"><label><input id="st-gh-enabled" type="checkbox"${s.github?.enabled ? ' checked' : ''} style="width:auto;margin-right:6px">发布时同步到 GitHub</label></div>
+    ${roleRow('creator', '创造者')}
+    ${roleRow('auditor', '审计员')}
+    ${roleRow('tester', '试验田')}`
+  openModal(modalShell('设置', '仓库地址、认证与三个角色的模型。', body,
+    '<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="settings-submit">保存</button>'))
+}
+
+async function submitSettings() {
+  const repoDir = ($('#st-gh-repo')?.value || '').trim()
+  const enabled = Boolean($('#st-gh-enabled')?.checked)
+  const roles = {}
+  for (const key of ['creator', 'auditor', 'tester']) {
+    const provider = ($(`#st-role-${key}-provider`)?.value || '').trim()
+    const model = ($(`#st-role-${key}-model`)?.value || '').trim()
+    roles[key] = provider && model ? { provider, model } : null
+  }
+  const v = await api('settings/set', { github: { repoDir, enabled }, roles })
+  S.settings = v.settings || S.settings
+  closeModal()
+  toast('设置已保存')
+}
+
+/* ── modals, drawers, confirm ──────────────────────────── */
+
+function modalShell(title, sub, bodyHtml, actionsHtml) {
+  return `<div class="modal-overlay">
+    <div class="modal-scrim" data-action="modal-close"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <h2>${esc(title)}</h2>
+      ${sub ? `<p class="modal-sub">${esc(sub)}</p>` : ''}
+      ${bodyHtml}
+      <div class="modal-actions">${actionsHtml || ''}</div>
+    </div>
+  </div>`
+}
+
+function openModal(html) {
+  $('#modal-root').innerHTML = html
+}
+
+function closeModal() {
+  $('#modal-root').innerHTML = ''
+  S.modalConfirm = null
+}
+
+function confirmModal(title, sub, okLabel, onOk) {
+  S.modalConfirm = onOk
+  openModal(modalShell(title, sub, '',
+    `<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="modal-confirm">${esc(okLabel)}</button>`))
+}
+
+function showScrim(show) {
+  $('#scrim').hidden = !show
+}
+
+function closeDrawer(which) {
+  if (which === 'history') $('#history-drawer').hidden = true
+  if (which === 'files') $('#files-drawer').hidden = true
+  const anyOpen = !$('#history-drawer').hidden || !$('#files-drawer').hidden
+  if (!anyOpen) showScrim(false)
+}
+
+function closeAllDrawers() {
+  closeDrawer('history')
+  closeDrawer('files')
+}
+
+/* ── pane controls ─────────────────────────────────────── */
+
+function swapPanes() {
+  if (!S.project) return
+  const c = $('#creator')
+  const t = $('#tester')
+  const ci = c.querySelector('.panel-in')
+  const ti = t.querySelector('.panel-in')
+  const before = { c: ci.getBoundingClientRect(), t: ti.getBoundingClientRect() }
+  S.paneSwap = !S.paneSwap
+  try {
+    localStorage.setItem('ss:swap', S.paneSwap ? '1' : '0')
+  } catch {
+    /* ignore */
+  }
+  $('#main').classList.toggle('is-swapped', S.paneSwap)
+  const after = { c: ci.getBoundingClientRect(), t: ti.getBoundingClientRect() }
+  const anim = (el, b, a) => {
+    const dx = b.left - a.left
+    const dy = b.top - a.top
+    if (!dx && !dy) return
+    el.animate(
+      [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+      { duration: 280, easing: 'cubic-bezier(.16,1,.3,1)' },
+    )
+  }
+  anim(ci, before.c, after.c)
+  anim(ti, before.t, after.t)
+}
+
+function bindSplitter() {
+  const sp = $('#splitter')
+  let dragging = false
+  sp.addEventListener('pointerdown', (e) => {
+    if (window.innerWidth <= 1100) return
+    dragging = true
+    sp.classList.add('is-dragging')
+    sp.setPointerCapture(e.pointerId)
+    e.preventDefault()
+  })
+  sp.addEventListener('pointermove', (e) => {
+    if (!dragging) return
+    const main = $('#main')
+    const r = main.getBoundingClientRect()
+    const ratio = Math.min(0.7, Math.max(0.3, (e.clientX - r.left) / r.width))
+    S.paneGrow = [ratio, 1 - ratio]
+    $('#creator').style.flexGrow = String(S.paneGrow[0])
+    $('#tester').style.flexGrow = String(S.paneGrow[1])
+  })
+  const end = () => {
+    if (!dragging) return
+    dragging = false
+    sp.classList.remove('is-dragging')
+    const ratio = S.paneGrow[0] / (S.paneGrow[0] + S.paneGrow[1])
+    if (Math.abs(ratio - 0.5) <= 0.04) {
+      S.paneGrow = [1, 1]
+      $('#creator').style.flexGrow = '1'
+      $('#tester').style.flexGrow = '1'
+    }
+  }
+  sp.addEventListener('pointerup', end)
+  sp.addEventListener('pointercancel', end)
+  sp.addEventListener('dblclick', () => {
+    S.paneGrow = [1, 1]
+    $('#creator').style.flexGrow = '1'
+    $('#tester').style.flexGrow = '1'
+  })
+}
+
+/* ── events ────────────────────────────────────────────── */
+
+function bindEvents() {
+  $('#btn-history').addEventListener('click', openHistory)
+  $('#btn-swap').addEventListener('click', swapPanes)
+  $('#btn-publish').addEventListener('click', openPublish)
+  $('#btn-files').addEventListener('click', openFiles)
+  $('#standard-toggle').addEventListener('click', () => {
+    S.standardOpen = !S.standardOpen
+    renderCreatorHead()
+  })
+  $('#creator-send').addEventListener('click', sendCreator)
+  $('#tester-accept').addEventListener('click', onAcceptClick)
+  $('#tester-send').addEventListener('click', sendTester)
+  $('#btn-reopen').addEventListener('click', reopenRound)
+  $('#round-pill').addEventListener('click', openRoundPicker)
+  $('#btn-new').addEventListener('click', openNewProject)
+  $('#btn-import').addEventListener('click', async () => {
+    await openHistory()
+    const list = $('#inventory-list')
+    if (list) list.scrollIntoView({ block: 'start' })
+  })
+  $('#btn-settings').addEventListener('click', openSettings)
+  $('#file-new').addEventListener('click', openNewFile)
+  $('#file-save').addEventListener('click', saveFile)
+  $('#file-delete').addEventListener('click', deleteFile)
+
+  const ci = $('#creator-input')
+  ci.addEventListener('input', () => {
+    S.drafts.creator = ci.value
+    autoGrow(ci)
+  })
+  ci.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault()
+      sendCreator()
+    }
+  })
+  const ti = $('#tester-input')
+  ti.addEventListener('input', () => {
+    S.drafts.tester = ti.value
+    autoGrow(ti)
+  })
+  ti.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault()
+      sendTester()
+    }
+  })
+  $('#history-search').addEventListener('input', (e) => {
+    S.historyQuery = e.target.value || ''
+    renderHistoryLists()
+  })
+  $('#file-content').addEventListener('input', (e) => {
+    S.files.content = e.target.value
+    renderFileDirty()
+  })
+
+  document.addEventListener('click', onDocumentClick)
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModal()
+  })
+  bindSplitter()
+}
+
+async function onDocumentClick(e) {
+  const closeEl = e.target.closest('[data-close]')
+  if (closeEl) {
+    closeDrawer(closeEl.getAttribute('data-close'))
+    return
+  }
+  const el = e.target.closest('[data-action]')
+  if (!el) return
+  const action = el.getAttribute('data-action')
+  try {
+    switch (action) {
+      case 'modal-close':
+        closeModal()
+        break
+      case 'modal-confirm': {
+        const fn = S.modalConfirm
+        closeModal()
+        if (fn) await fn()
+        break
+      }
+      case 'open-project':
+        await switchProject(el.getAttribute('data-id'))
+        break
+      case 'delete-project':
+        e.stopPropagation()
+        deleteProjectFlow(el.getAttribute('data-id'))
+        break
+      case 'import-skill':
+        await importSkill(el.getAttribute('data-name'))
+        break
+      case 'versions':
+        openVersions()
+        break
+      case 'scroll-report':
+        scrollToReport()
+        break
+      case 'view-round':
+        await selectRound(Number(el.getAttribute('data-round')))
+        break
+      case 'view-current-round': {
+        const cur = openRoundOf(S.project) || latestRoundOf(S.project)
+        if (cur) await selectRound(cur.n)
+        break
+      }
+      case 'open-files':
+        await openFiles()
+        break
+      case 'make-variant':
+        openVariant()
+        break
+      case 'from-version':
+        confirmFromVersion(Number(el.getAttribute('data-version')))
+        break
+      case 'restore-original':
+        restoreOriginal()
+        break
+      case 'file-open':
+        await openFile(el.getAttribute('data-path'))
+        break
+      case 'publish-mode':
+        S.publish.mode = el.getAttribute('data-mode')
+        renderPublishModal()
+        break
+      case 'publish-confirm':
+        await submitPublish()
+        break
+      case 'new-project-submit':
+        await submitNewProject()
+        break
+      case 'settings-submit':
+        await submitSettings()
+        break
+      case 'variant-submit':
+        await submitVariant()
+        break
+      case 'newfile-submit':
+        await submitNewFile()
+        break
+      default:
+        break
+    }
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), true)
+  }
+}
+
+/* ── boot ──────────────────────────────────────────────── */
+init()

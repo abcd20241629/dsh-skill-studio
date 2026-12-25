@@ -1,0 +1,1138 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "CJK";
+        src: local("Microsoft YaHei");
+        font-display: block;
+      }
+      @font-face {
+        font-family: "CJKSerif";
+        src: local("SimSun");
+        font-display: block;
+      }
+      :root {
+        --bg: #f4f0ea;
+        --ink: #1c1c1e;
+        --ink2: #4f4f52;
+        --ink3: #6b6b70;
+        --line: rgba(60, 60, 67, 0.12);
+        --blue: #0b6fd8;
+        --blue-soft: rgba(10, 132, 255, 0.12);
+        --ok: #1c6a2f;
+        --ok-soft: rgba(52, 199, 89, 0.14);
+        --danger: #85000d;
+        --danger-soft: rgba(255, 59, 48, 0.1);
+        --seal: #c4502f;
+        --surface: rgba(255, 255, 255, 0.72);
+        --shadow-card: 0 1px 2px rgba(20, 20, 22, 0.04), 0 10px 30px rgba(20, 20, 22, 0.08),
+          inset 0 1px 0 rgba(255, 255, 255, 0.7);
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--bg);
+        font-family: "CJK", sans-serif;
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--bg);
+      }
+      .glow {
+        position: absolute;
+        border-radius: 50%;
+        pointer-events: none;
+      }
+      .glow-a {
+        width: 760px;
+        height: 760px;
+        left: -220px;
+        top: -300px;
+        background: radial-gradient(circle, rgba(255, 196, 150, 0.55) 0%, rgba(255, 196, 150, 0) 68%);
+      }
+      .glow-b {
+        width: 820px;
+        height: 820px;
+        right: -260px;
+        top: -340px;
+        background: radial-gradient(circle, rgba(166, 204, 255, 0.5) 0%, rgba(166, 204, 255, 0) 68%);
+      }
+      .glow-c {
+        width: 620px;
+        height: 620px;
+        left: 520px;
+        bottom: -400px;
+        background: radial-gradient(circle, rgba(255, 224, 196, 0.45) 0%, rgba(255, 224, 196, 0) 70%);
+      }
+      #stage {
+        position: absolute;
+        inset: 0;
+        padding: 22px 20px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      /* topbar */
+      #topbar-in {
+        flex: none;
+        height: 56px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 0 14px 0 18px;
+        border-radius: 20px;
+        background: var(--surface);
+        border: 1px solid rgba(255, 255, 255, 0.9);
+        box-shadow: var(--shadow-card);
+        backdrop-filter: blur(22px) saturate(180%);
+        position: relative;
+        z-index: 10;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 19px;
+        font-weight: 800;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+      }
+      .brand-dot {
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: var(--blue);
+        box-shadow: 0 2px 8px rgba(10, 132, 255, 0.45);
+      }
+      .flow {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        margin-left: 6px;
+        padding: 4px;
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.035);
+      }
+      .flow-step {
+        width: 40px;
+        height: 30px;
+        border-radius: 15px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--ink2);
+      }
+      .flow-step.on {
+        background: var(--blue);
+        color: #fff;
+        box-shadow: 0 2px 8px rgba(10, 132, 255, 0.38);
+      }
+      .flow-arrow {
+        color: var(--ink3);
+        font-size: 12px;
+        line-height: 1;
+      }
+      .top-meta {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 13px;
+        color: var(--ink2);
+        white-space: nowrap;
+      }
+      .top-meta .name {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .top-meta .sep {
+        color: var(--ink3);
+      }
+      .top-meta b {
+        color: var(--ink);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .swap {
+        position: relative;
+        display: inline-block;
+        height: 18px;
+        vertical-align: -3px;
+      }
+      .swap > span {
+        position: absolute;
+        left: 0;
+        top: 0;
+        display: flex;
+        align-items: center;
+        height: 18px;
+        white-space: nowrap;
+      }
+      .vswap {
+        width: 20px;
+      }
+      .sswap {
+        width: 58px;
+      }
+      .top-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-left: 4px;
+      }
+      .tbtn {
+        height: 36px;
+        padding: 0 13px;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.05);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--ink);
+        white-space: nowrap;
+      }
+      .tbtn.primary {
+        background: var(--blue);
+        color: #fff;
+        box-shadow: 0 4px 14px rgba(10, 132, 255, 0.35);
+      }
+      .tbtn svg {
+        display: block;
+      }
+
+      /* main */
+      #main {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+      }
+      .panel {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 928px;
+      }
+      #creator {
+        left: 0;
+      }
+      #tester {
+        left: 952px;
+      }
+      .panel-in {
+        height: 100%;
+        padding: 20px 22px;
+        border-radius: 22px;
+        background: var(--surface);
+        border: 1px solid rgba(255, 255, 255, 0.9);
+        box-shadow: var(--shadow-card);
+        backdrop-filter: blur(22px) saturate(180%);
+        display: flex;
+        flex-direction: column;
+        position: relative;
+        overflow: hidden;
+      }
+      .ph {
+        flex: none;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .ph-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .ph-ico {
+        width: 40px;
+        height: 40px;
+        border-radius: 13px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #fff;
+      }
+      .ph-ico.blue {
+        background: linear-gradient(180deg, #3aa4ff 0%, #0a84ff 100%);
+        box-shadow: 0 5px 14px rgba(10, 132, 255, 0.32);
+      }
+      .ph-ico.teal {
+        background: linear-gradient(180deg, #38c7c0 0%, #129e98 100%);
+        box-shadow: 0 5px 14px rgba(18, 158, 152, 0.3);
+      }
+      .ph-title {
+        font-size: 23px;
+        font-weight: 800;
+        letter-spacing: -0.01em;
+        line-height: 1.15;
+      }
+      .ph-sub {
+        font-size: 12px;
+        color: var(--ink2);
+        margin-top: 2px;
+      }
+      .pill {
+        height: 30px;
+        padding: 0 12px;
+        border-radius: 15px;
+        background: rgba(0, 0, 0, 0.045);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--ink2);
+        white-space: nowrap;
+        margin-top: 4px;
+      }
+      .pill b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--blue);
+      }
+      .strip {
+        flex: none;
+        margin-top: 14px;
+        height: 44px;
+        border-radius: 14px;
+        background: rgba(0, 0, 0, 0.035);
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 0 14px;
+        font-size: 13.5px;
+        font-weight: 500;
+        color: #2c2c2e;
+      }
+      .strip .cnt {
+        margin-left: auto;
+        color: var(--ink2);
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
+      }
+      .strip svg {
+        color: var(--ink2);
+      }
+      .chat {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+        margin-top: 14px;
+      }
+      .composer {
+        flex: none;
+        margin-top: 12px;
+        height: 54px;
+        border-radius: 16px;
+        background: #fff;
+        border: 1px solid rgba(60, 60, 67, 0.1);
+        box-shadow: 0 1px 2px rgba(20, 20, 22, 0.03);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 8px 0 16px;
+      }
+      .composer .cph {
+        font-size: 13.5px;
+        color: var(--ink2);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .send {
+        margin-left: auto;
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        background: var(--blue);
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        box-shadow: 0 3px 10px rgba(10, 132, 255, 0.32);
+      }
+
+      /* bubbles */
+      .bubble {
+        padding: 12px 15px;
+        font-size: 14px;
+        line-height: 1.6;
+        border-radius: 18px;
+      }
+      .bubble.user {
+        background: var(--blue-soft);
+        color: #0b3b6e;
+        border-bottom-right-radius: 6px;
+      }
+      .bubble.assistant {
+        background: #fff;
+        border: 1px solid rgba(60, 60, 67, 0.08);
+        box-shadow: 0 1px 2px rgba(20, 20, 22, 0.04);
+        border-bottom-left-radius: 6px;
+      }
+
+      /* tester rows */
+      .tool {
+        height: 44px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 14px;
+        border-radius: 14px;
+        background: #fff;
+        border: 1px solid rgba(60, 60, 67, 0.08);
+        box-shadow: 0 1px 2px rgba(20, 20, 22, 0.03);
+        font-size: 13px;
+      }
+      .tool svg {
+        color: var(--blue);
+      }
+      .tool .nm {
+        font-weight: 600;
+        color: var(--ink);
+      }
+      .tool .arg {
+        color: var(--ink2);
+      }
+      .tool .ok {
+        margin-left: auto;
+        color: var(--ok);
+        font-size: 12px;
+        font-weight: 500;
+      }
+
+      /* report */
+      .report {
+        background: #fff;
+        border: 1px solid rgba(60, 60, 67, 0.08);
+        border-radius: 18px;
+        padding: 16px 20px 14px;
+        box-shadow: 0 1px 2px rgba(20, 20, 22, 0.04), 0 8px 22px rgba(20, 20, 22, 0.05);
+      }
+      .report-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 8px;
+      }
+      .report-title {
+        font-family: "CJKSerif", serif;
+        font-size: 18px;
+        font-weight: 400;
+        letter-spacing: 0.01em;
+      }
+      .report-sub {
+        font-size: 12px;
+        color: var(--ink3);
+        margin-top: 3px;
+      }
+      .score {
+        position: relative;
+        width: 92px;
+        height: 92px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .score svg {
+        position: absolute;
+        inset: 0;
+      }
+      .score-num {
+        font-size: 29px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        font-variant-numeric: tabular-nums;
+      }
+      .score-total {
+        font-size: 14px;
+        color: var(--ink3);
+        margin-left: 1px;
+        font-weight: 500;
+      }
+      .verdict {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 33px;
+        font-size: 13.5px;
+        border-top: 1px solid rgba(60, 60, 67, 0.06);
+      }
+      .verdict:first-child {
+        border-top: 0;
+      }
+      .verdict .txt {
+        flex: 1;
+        color: #2c2c2e;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .verdict .res {
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .res.ok {
+        color: var(--ok);
+      }
+      .res.no {
+        color: var(--danger);
+      }
+      .v-ico {
+        flex: none;
+        display: block;
+      }
+
+      /* accept button */
+      .accept-btn {
+        margin-left: auto;
+        position: relative;
+        width: 150px;
+        height: 40px;
+        border-radius: 999px;
+        background: var(--blue);
+        color: #fff;
+        box-shadow: 0 4px 14px rgba(10, 132, 255, 0.35);
+        font-size: 13px;
+        font-weight: 600;
+        flex: none;
+      }
+      .accept-btn .lbl {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        white-space: nowrap;
+      }
+      #lbl-busy,
+      #lbl-next {
+        opacity: 0;
+      }
+
+      /* watermark */
+      .wm {
+        position: absolute;
+        pointer-events: none;
+        opacity: 0.07;
+      }
+      .wm-creator {
+        right: -28px;
+        top: -24px;
+      }
+      .wm-tester {
+        right: -30px;
+        top: -26px;
+      }
+
+      /* drawer */
+      #drawer-clip {
+        position: absolute;
+        inset: 0;
+        z-index: 40;
+      }
+      #drawer-scrim {
+        position: absolute;
+        inset: 0;
+        background: rgba(20, 20, 22, 0.18);
+        opacity: 0;
+      }
+      #drawer {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 420px;
+        padding: 24px 20px;
+        background: rgba(255, 255, 255, 0.88);
+        backdrop-filter: blur(24px) saturate(180%);
+        border-right: 1px solid rgba(255, 255, 255, 0.9);
+        box-shadow: 24px 0 70px rgba(20, 20, 22, 0.16);
+      }
+      .dr-title {
+        font-size: 20px;
+        font-weight: 800;
+        margin-bottom: 14px;
+      }
+      .dr-search {
+        height: 40px;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.045);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 12px;
+        font-size: 13px;
+        color: var(--ink3);
+        margin-bottom: 18px;
+      }
+      .dr-sec {
+        font-size: 11.5px;
+        color: var(--ink3);
+        letter-spacing: 0.04em;
+        margin: 14px 4px 8px;
+      }
+      .dr-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 11px 12px;
+        border-radius: 13px;
+        margin-bottom: 4px;
+      }
+      .dr-item.active {
+        background: var(--blue-soft);
+      }
+      .dr-item .t {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .dr-item .m {
+        font-size: 12px;
+        color: var(--ink2);
+        margin-top: 2px;
+      }
+      .dr-item .r {
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--ink2);
+        font-variant-numeric: tabular-nums;
+      }
+      .dr-item .r.ok {
+        color: var(--ok);
+      }
+
+      /* modal */
+      #modal-clip {
+        position: absolute;
+        inset: 0;
+        z-index: 50;
+      }
+      #modal-scrim {
+        position: absolute;
+        inset: 0;
+        background: rgba(20, 20, 22, 0.25);
+        opacity: 0;
+      }
+      #modal-card {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 640px;
+        margin-left: -320px;
+        margin-top: -232px;
+        padding: 28px 30px 24px;
+        border-radius: 24px;
+        background: rgba(255, 255, 255, 0.95);
+        backdrop-filter: blur(26px) saturate(180%);
+        border: 1px solid rgba(255, 255, 255, 0.9);
+        box-shadow: 0 30px 80px rgba(20, 20, 22, 0.22);
+        opacity: 0;
+      }
+      .m-title {
+        font-size: 21px;
+        font-weight: 800;
+        margin-bottom: 18px;
+      }
+      .m-row {
+        margin-bottom: 13px;
+      }
+      .m-row label {
+        display: block;
+        font-size: 12px;
+        color: var(--ink2);
+        margin-bottom: 5px;
+      }
+      .m-input {
+        height: 42px;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.04);
+        border: 1px solid rgba(60, 60, 67, 0.08);
+        display: flex;
+        align-items: center;
+        padding: 0 13px;
+        font-size: 13.5px;
+        color: var(--ink);
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .m-warn {
+        margin-top: 14px;
+        padding: 11px 13px;
+        border-radius: 12px;
+        background: rgba(255, 159, 10, 0.14);
+        color: #8a5200;
+        font-size: 12.5px;
+        line-height: 1.5;
+      }
+      .m-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+        margin-top: 20px;
+      }
+      .m-btn {
+        height: 42px;
+        padding: 0 20px;
+        border-radius: 999px;
+        font-size: 13.5px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+      }
+      .m-btn.ghost {
+        background: rgba(0, 0, 0, 0.05);
+        color: var(--ink);
+      }
+      .m-btn.primary {
+        background: var(--blue);
+        color: #fff;
+        box-shadow: 0 4px 14px rgba(10, 132, 255, 0.35);
+      }
+      #seal-big {
+        position: absolute;
+        right: 30px;
+        top: 22px;
+        width: 70px;
+        height: 70px;
+        border-radius: 12px;
+        border: 3px solid var(--seal);
+        color: var(--seal);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: "CJKSerif", serif;
+        font-size: 26px;
+        letter-spacing: 0.05em;
+        opacity: 0;
+        background: rgba(255, 255, 255, 0.5);
+      }
+      #seal-ripple {
+        position: absolute;
+        right: 35px;
+        top: 27px;
+        width: 60px;
+        height: 60px;
+        border-radius: 50%;
+        border: 1px solid var(--seal);
+        opacity: 0;
+      }
+
+      /* end card */
+      #end-clip {
+        position: absolute;
+        inset: 0;
+        z-index: 60;
+        background: var(--bg);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        overflow: hidden;
+      }
+      #end-line {
+        font-family: "CJKSerif", serif;
+        font-size: 92px;
+        letter-spacing: 0.08em;
+        color: var(--ink);
+        opacity: 0;
+      }
+      #end-brand {
+        font-size: 27px;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        color: var(--ink);
+        opacity: 0;
+      }
+      #end-sub {
+        font-size: 15px;
+        color: var(--ink2);
+        opacity: 0;
+        margin-top: 6px;
+      }
+      #end-ring {
+        position: absolute;
+        width: 620px;
+        height: 620px;
+        border-radius: 50%;
+        border: 1px solid rgba(196, 80, 47, 0.16);
+        opacity: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="20"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div class="glow glow-a"></div>
+      <div class="glow glow-b"></div>
+      <div class="glow glow-c"></div>
+
+      <div id="stage">
+        <!-- topbar -->
+        <div id="topbar-in">
+          <div class="brand"><span class="brand-dot"></span>skill 创造台</div>
+          <div class="flow">
+            <span class="flow-step">写</span><span class="flow-arrow">›</span>
+            <span class="flow-step on">试</span><span class="flow-arrow">›</span>
+            <span class="flow-step">判</span><span class="flow-arrow">›</span>
+            <span class="flow-step">改</span><span class="flow-arrow">›</span>
+            <span class="flow-step">发</span>
+          </div>
+          <div class="top-meta">
+            <span class="name">旅行规划师</span>
+            <span class="sep">·</span>
+            <span class="swap vswap"><span id="ver-v3">v3</span><span id="ver-v4">v4</span></span>
+            <span class="sep">·</span>
+            <span class="swap sswap"><span id="st-draft">草稿中</span><span id="st-pub">已发布 v4</span></span>
+            <span class="sep">·</span>
+            <b>4/6</b>
+          </div>
+          <div class="top-actions">
+            <div class="tbtn" id="btn-swap">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>
+            </div>
+            <div class="tbtn primary" id="btn-publish">发布</div>
+            <div class="tbtn" id="btn-files">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              文件
+            </div>
+          </div>
+        </div>
+
+        <div id="main">
+          <!-- creator -->
+          <section class="panel" id="creator">
+            <div class="panel-in" id="creator-in">
+              <svg class="wm wm-creator" width="180" height="180" viewBox="0 0 180 180" fill="none" stroke="#C4502F" stroke-width="2"><circle cx="90" cy="90" r="72"/><circle cx="90" cy="90" r="80" opacity=".4"/></svg>
+              <div class="ph">
+                <div class="ph-left">
+                  <div class="ph-ico blue">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 10-10-3-3L5 16l-1 4z"/><path d="M13 6l3 3"/></svg>
+                  </div>
+                  <div>
+                    <div class="ph-title">创造者</div>
+                    <div class="ph-sub">写稿 · 拟标准</div>
+                  </div>
+                </div>
+                <div class="pill">草稿中</div>
+              </div>
+
+              <div class="strip">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+                <span>达标标准 · 6 条 · 4/6 通过</span>
+                <span class="cnt">展开 ›</span>
+              </div>
+
+              <div class="chat">
+                <div class="clip" id="clip-c1" data-start="1.2" data-duration="18.8" data-track-index="1" style="position: absolute; right: 0; top: 0; width: 600px;">
+                  <div class="bubble user" id="bub-c1">帮我把验收标准再收紧一点，重点看可行性和风险提示。</div>
+                </div>
+                <div class="clip" id="clip-c2" data-start="1.7" data-duration="18.3" data-track-index="1" style="position: absolute; left: 0; top: 86px; width: 640px;">
+                  <div class="bubble assistant" id="bub-c2">已按你的意见更新标准并生成 v4 草稿。当前 4/6 通过，缺口在「备选方案」和「风险提示」两条。</div>
+                </div>
+
+                <div class="clip" id="clip-report" data-start="6.0" data-duration="14" data-track-index="1" style="position: absolute; left: 0; top: 178px; width: 100%;">
+                  <div class="report" id="report-card">
+                    <div class="report-head">
+                      <div>
+                        <div class="report-title">第 3 轮验收报告</div>
+                        <div class="report-sub">用 v3 · 6 条标准</div>
+                      </div>
+                      <div class="score">
+                        <svg width="92" height="92" viewBox="0 0 92 92"><circle cx="46" cy="46" r="39" fill="none" stroke="rgba(60,60,67,.1)" stroke-width="5"/><circle id="ring-circle" cx="46" cy="46" r="39" fill="none" stroke="#0A84FF" stroke-width="5" stroke-linecap="round" transform="rotate(-90 46 46)"/></svg>
+                        <span class="score-num" id="score-num">0</span><span class="score-total">/6</span>
+                      </div>
+                    </div>
+                    <div class="verdicts">
+                      <div class="verdict"><svg class="v-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#248A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path class="draw-mark" d="M5 12.6l4.4 4.4L19 6.6"/></svg><span class="txt">能识别目的地与出行天数</span><span class="res ok">通过</span></div>
+                      <div class="verdict"><svg class="v-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#248A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path class="draw-mark" d="M5 12.6l4.4 4.4L19 6.6"/></svg><span class="txt">输出完整行程（交通/住宿/活动）</span><span class="res ok">通过</span></div>
+                      <div class="verdict"><svg class="v-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#248A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path class="draw-mark" d="M5 12.6l4.4 4.4L19 6.6"/></svg><span class="txt">预算估算合理且可解释</span><span class="res ok">通过</span></div>
+                      <div class="verdict"><svg class="v-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#248A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path class="draw-mark" d="M5 12.6l4.4 4.4L19 6.6"/></svg><span class="txt">引用资料真实可查</span><span class="res ok">通过</span></div>
+                      <div class="verdict"><svg class="v-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#D70015" stroke-width="2.4" stroke-linecap="round"><path class="draw-mark" d="M6 6l12 12"/><path class="draw-mark" d="M18 6L6 18"/></svg><span class="txt">备选方案与弹性调整不足</span><span class="res no">未通过</span></div>
+                      <div class="verdict"><svg class="v-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#D70015" stroke-width="2.4" stroke-linecap="round"><path class="draw-mark" d="M6 6l12 12"/><path class="draw-mark" d="M18 6L6 18"/></svg><span class="txt">风险提示与注意事项不完整</span><span class="res no">未通过</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="composer">
+                <span class="cph">描述修改想法，或粘贴内容…</span>
+                <div class="send">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- tester -->
+          <section class="panel" id="tester">
+            <div class="panel-in" id="tester-in">
+              <svg class="wm wm-tester" width="180" height="180" viewBox="0 0 180 180" fill="none" stroke="#C4502F" stroke-width="2"><circle cx="90" cy="90" r="72"/><circle cx="90" cy="90" r="80" opacity=".4"/></svg>
+              <div class="ph">
+                <div class="ph-left">
+                  <div class="ph-ico teal">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg>
+                  </div>
+                  <div>
+                    <div class="ph-title">试验田</div>
+                    <div class="ph-sub">试跑 · 看效果</div>
+                  </div>
+                </div>
+                <div class="pill"><span class="dot"></span>第 3 轮 · 试的是 v3</div>
+              </div>
+
+              <div class="chat">
+                <div class="clip" id="clip-t1" data-start="2.3" data-duration="17.7" data-track-index="1" style="position: absolute; right: 0; top: 0; width: 600px;">
+                  <div class="bubble user" id="bub-t1">帮我规划一趟 5 天 4 晚的京都深度旅行，预算中等，偏人文与美食。</div>
+                </div>
+                <div class="clip" id="clip-t2" data-start="2.8" data-duration="17.2" data-track-index="1" style="position: absolute; left: 0; top: 96px; width: 520px;">
+                  <div class="bubble assistant" id="bub-t2">好的，正在使用《旅行规划师》技能…</div>
+                </div>
+
+                <div class="clip" id="clip-tool1" data-start="3.0" data-duration="17.0" data-track-index="1" style="position: absolute; left: 0; top: 156px; width: 100%;">
+                  <div class="tool" id="tool-1">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                    <span class="nm">读文件</span><span class="arg">SKILL.md</span><span class="ok">完成</span>
+                  </div>
+                </div>
+                <div class="clip" id="clip-tool2" data-start="3.12" data-duration="16.88" data-track-index="1" style="position: absolute; left: 0; top: 208px; width: 100%;">
+                  <div class="tool" id="tool-2">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+                    <span class="nm">搜索</span><span class="arg">京都 6 月 天气</span><span class="ok">完成</span>
+                  </div>
+                </div>
+                <div class="clip" id="clip-tool3" data-start="3.24" data-duration="16.76" data-track-index="1" style="position: absolute; left: 0; top: 260px; width: 100%;">
+                  <div class="tool" id="tool-3">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h16M4 8v10h16V8"/><path d="M9 8V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg>
+                    <span class="nm">生成行程</span><span class="arg">5 天 4 晚京都</span><span class="ok">完成</span>
+                  </div>
+                </div>
+
+                <div class="clip" id="clip-t3" data-start="3.7" data-duration="16.3" data-track-index="1" style="position: absolute; left: 0; top: 322px; width: 640px;">
+                  <div class="bubble assistant" id="bub-t3">已生成 5 天 4 晚京都行程：含每日路线、交通与预算估算。</div>
+                </div>
+              </div>
+
+              <div class="composer">
+                <span class="cph">向试验田发送消息…</span>
+                <button class="accept-btn" id="accept-btn">
+                  <span class="lbl" id="lbl-idle">验收这一轮</span>
+                  <span class="lbl" id="lbl-busy">
+                    <svg id="busy-ring" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="14 36"/></svg>
+                    验收中…
+                  </span>
+                  <span class="lbl" id="lbl-next">下一轮 · v4</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- history drawer -->
+      <div class="clip" id="drawer-clip" data-start="9.0" data-duration="1.85" data-track-index="2">
+        <div id="drawer-scrim"></div>
+        <div id="drawer" data-layout-allow-overlap>
+          <div class="dr-title">历史</div>
+          <div class="dr-search">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            搜索 skill
+          </div>
+          <div class="dr-sec">我造过的</div>
+          <div class="dr-item active">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#0A84FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 10-10-3-3L5 16l-1 4z"/></svg>
+            <div><div class="t">旅行规划师</div><div class="m">v4 · 草稿中</div></div>
+            <span class="r">4/6</span>
+          </div>
+          <div class="dr-item">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 10-10-3-3L5 16l-1 4z"/></svg>
+            <div><div class="t">周报助手</div><div class="m">v2 · 已发布</div></div>
+            <span class="r ok">6/6</span>
+          </div>
+          <div class="dr-item">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 10-10-3-3L5 16l-1 4z"/></svg>
+            <div><div class="t">面试教练</div><div class="m">v1 · 草稿中</div></div>
+            <span class="r">—</span>
+          </div>
+          <div class="dr-sec">本机 skill 清单</div>
+          <div class="dr-item">
+            <div><div class="t" style="font-size: 13px; font-weight: 500">行程助手</div><div class="m">把日程与提醒排进时间轴</div></div>
+            <span class="r">只读</span>
+          </div>
+          <div class="dr-item">
+            <div><div class="t" style="font-size: 13px; font-weight: 500">周报助手</div><div class="m">从本周记录里提炼进展</div></div>
+            <span class="r">只读</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- publish modal -->
+      <div class="clip" id="modal-clip" data-start="12.7" data-duration="2.8" data-track-index="3">
+        <div id="modal-scrim"></div>
+        <div id="modal-card" data-layout-allow-overlap>
+          <div class="m-title">发布 · 旅行规划师</div>
+          <div class="m-row">
+            <label>名字（目录名）</label>
+            <div class="m-input">travel-planner</div>
+          </div>
+          <div class="m-row">
+            <label>一句话描述（日常会话里判断要不要想起它）</label>
+            <div class="m-input" style="font-size: 13px">把旅行需求变成可执行行程（含预算与交通建议）</div>
+          </div>
+          <div class="m-warn">提示：最近一轮 4/6 通过，尚未全过。你可以再改改，也可以直接发布。</div>
+          <div class="m-actions">
+            <div class="m-btn ghost">再改改</div>
+            <div class="m-btn primary" id="modal-confirm">确认发布</div>
+          </div>
+          <div id="seal-ripple"></div>
+          <div id="seal-big">定稿</div>
+        </div>
+      </div>
+
+      <!-- end card -->
+      <div class="clip" id="end-clip" data-start="16.2" data-duration="3.8" data-track-index="4" data-layout-allow-occlusion>
+        <div class="glow glow-a"></div>
+        <div class="glow glow-b"></div>
+        <div id="end-ring"></div>
+        <div id="end-line">写 · 试 · 判 · 改 · 发</div>
+        <div id="end-brand">skill 创造台</div>
+        <div id="end-sub">把 skill 的写、试、判、改、发，放进同一张桌面</div>
+      </div>
+    </div>
+
+    <script>
+      const $ = (s) => document.querySelector(s);
+      const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      /* ── 入场 ─────────────────────────────── */
+      tl.fromTo("#topbar-in", { y: -10, opacity: 0 }, { y: 0, opacity: 1, duration: 0.55, ease: "expo.out" }, 0.05);
+      tl.fromTo("#creator-in", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "expo.out" }, 0.16);
+      tl.fromTo("#tester-in", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "expo.out" }, 0.24);
+
+      /* ── 落笔 ─────────────────────────────── */
+      tl.fromTo("#bub-c1", { y: 4, opacity: 0 }, { y: 0, opacity: 1, duration: 0.18, ease: "power2.out" }, 1.2);
+      tl.fromTo("#bub-c2", { y: 4, opacity: 0 }, { y: 0, opacity: 1, duration: 0.18, ease: "power2.out" }, 1.7);
+      tl.fromTo("#bub-t1", { y: 4, opacity: 0 }, { y: 0, opacity: 1, duration: 0.18, ease: "power2.out" }, 2.3);
+      tl.fromTo("#bub-t2", { y: 4, opacity: 0 }, { y: 0, opacity: 1, duration: 0.18, ease: "power2.out" }, 2.8);
+      tl.fromTo("#tool-1", { y: 4, opacity: 0 }, { y: 0, opacity: 1, duration: 0.16, ease: "power2.out" }, 3.0);
+      tl.fromTo("#tool-2", { y: 4, opacity: 0 }, { y: 0, opacity: 1, duration: 0.16, ease: "power2.out" }, 3.12);
+      tl.fromTo("#tool-3", { y: 4, opacity: 0 }, { y: 0, opacity: 1, duration: 0.16, ease: "power2.out" }, 3.24);
+      tl.fromTo("#bub-t3", { y: 4, opacity: 0 }, { y: 0, opacity: 1, duration: 0.18, ease: "power2.out" }, 3.7);
+
+      /* ── 压印：验收按钮 ─────────────────────── */
+      tl.to("#accept-btn", { scale: 0.97, duration: 0.09, ease: "power2.in" }, 4.42);
+      tl.to("#accept-btn", { scale: 1, duration: 0.14, ease: "power2.out" }, 4.51);
+      tl.to("#lbl-idle", { opacity: 0, duration: 0.1, ease: "none" }, 4.45);
+      tl.to("#lbl-busy", { opacity: 1, duration: 0.12, ease: "none" }, 4.5);
+      tl.fromTo("#busy-ring", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "none" }, 4.5);
+      tl.fromTo("#busy-ring", { rotation: 0 }, { rotation: 1440, duration: 3.4, ease: "none" }, 4.5);
+
+      /* ── 圈点：报告落定 ─────────────────────── */
+      tl.fromTo("#report-card", { opacity: 0, y: 10, scale: 0.985 }, { opacity: 1, y: 0, scale: 1, duration: 0.22, ease: "power2.out" }, 6.0);
+
+      const ring = $("#ring-circle");
+      const R = 39;
+      const C = 2 * Math.PI * R;
+      ring.style.strokeDasharray = String(C);
+      ring.style.strokeDashoffset = String(C);
+      tl.fromTo(ring, { strokeDashoffset: C }, { strokeDashoffset: C * (1 - 4 / 6), duration: 0.5, ease: "power2.out" }, 6.2);
+
+      const score = { v: 0 };
+      tl.fromTo(score, { v: 0 }, {
+        v: 4,
+        duration: 0.4,
+        ease: "power2.out",
+        onUpdate: () => {
+          const el = $("#score-num");
+          if (el) el.textContent = String(Math.round(score.v));
+        },
+      }, 6.2);
+
+      $$(".draw-mark").forEach((path, i) => {
+        const L = path.getTotalLength();
+        path.style.strokeDasharray = String(L);
+        path.style.strokeDashoffset = String(L);
+        tl.fromTo(path, { strokeDashoffset: L }, { strokeDashoffset: 0, duration: 0.24, ease: "power2.out" }, 6.5 + i * 0.09);
+      });
+
+      tl.to("#lbl-busy", { opacity: 0, duration: 0.1, ease: "none" }, 7.85);
+      tl.fromTo("#lbl-next", { opacity: 0, y: 4 }, { opacity: 1, y: 0, duration: 0.16, ease: "power2.out" }, 7.9);
+      tl.to("#ver-v3", { opacity: 0, duration: 0.14, ease: "none" }, 7.9);
+      tl.fromTo("#ver-v4", { opacity: 0, y: 6 }, { opacity: 1, y: 0, duration: 0.2, ease: "power2.out" }, 7.9);
+
+      /* ── 翻纸：历史抽屉 ─────────────────────── */
+      tl.fromTo("#drawer-scrim", { opacity: 0 }, { opacity: 1, duration: 0.16, ease: "none" }, 9.0);
+      tl.fromTo("#drawer", { xPercent: -106 }, { xPercent: 0, duration: 0.28, ease: "expo.out" }, 9.0);
+      tl.to("#drawer", { xPercent: -106, duration: 0.2, ease: "power2.in" }, 10.55);
+      tl.to("#drawer-scrim", { opacity: 0, duration: 0.16, ease: "none" }, 10.55);
+
+      /* ── 对流：左右换位 ─────────────────────── */
+      tl.to("#btn-swap", { scale: 0.94, duration: 0.09, ease: "power2.in" }, 11.1);
+      tl.to("#btn-swap", { scale: 1, duration: 0.14, ease: "power2.out" }, 11.19);
+      tl.to("#creator", { x: 952, duration: 0.28, ease: "expo.out" }, 11.25);
+      tl.to("#tester", { x: -952, duration: 0.28, ease: "expo.out" }, 11.25);
+      tl.to("#creator", { x: 0, duration: 0.28, ease: "expo.out" }, 12.2);
+      tl.to("#tester", { x: 0, duration: 0.28, ease: "expo.out" }, 12.2);
+
+      /* ── 发布：弹窗 + 压印 ─────────────────── */
+      tl.to("#btn-publish", { scale: 0.95, duration: 0.09, ease: "power2.in" }, 12.55);
+      tl.to("#btn-publish", { scale: 1, duration: 0.14, ease: "power2.out" }, 12.64);
+      tl.fromTo("#modal-scrim", { opacity: 0 }, { opacity: 1, duration: 0.16, ease: "none" }, 12.7);
+      tl.fromTo("#modal-card", { opacity: 0, y: 12, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.24, ease: "expo.out" }, 12.7);
+      tl.to("#modal-confirm", { scale: 0.96, duration: 0.09, ease: "power2.in" }, 14.1);
+      tl.to("#modal-confirm", { scale: 1, duration: 0.14, ease: "power2.out" }, 14.19);
+      tl.fromTo("#seal-big", { opacity: 0, scale: 1.5, rotate: -12 }, { opacity: 1, scale: 1, rotate: -3, duration: 0.34, ease: "back.out(1.6)" }, 14.3);
+      tl.fromTo("#seal-ripple", { opacity: 0.5, scale: 0.8 }, { opacity: 0, scale: 1.7, duration: 0.5, ease: "power2.out" }, 14.3);
+      tl.to("#st-draft", { opacity: 0, duration: 0.14, ease: "none" }, 14.5);
+      tl.fromTo("#st-pub", { opacity: 0, y: 6 }, { opacity: 1, y: 0, duration: 0.2, ease: "power2.out" }, 14.5);
+      tl.to("#modal-card", { opacity: 0, y: 8, scale: 0.98, duration: 0.2, ease: "power2.in" }, 15.3);
+      tl.to("#modal-scrim", { opacity: 0, duration: 0.2, ease: "none" }, 15.3);
+
+      /* ── 结尾 ─────────────────────────────── */
+      tl.fromTo("#end-line", { opacity: 0, y: 14, filter: "blur(8px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.5, ease: "expo.out" }, 16.35);
+      tl.fromTo("#end-brand", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, 16.5);
+      tl.fromTo("#end-sub", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "expo.out" }, 16.65);
+      tl.fromTo("#end-ring", { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.8, ease: "expo.out" }, 16.4);
+
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

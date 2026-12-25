@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>skill 创造台</title>
+    <link rel="stylesheet" href="/skill-studio/app.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar" class="topbar">
+        <button id="btn-history" class="tbtn ghost" title="历史" aria-label="打开历史">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 3"/></svg>
+          历史
+        </button>
+        <div class="brand"><span class="brand-dot" aria-hidden="true"></span><span>skill 创造台</span></div>
+        <nav id="flow" class="flow" aria-label="流程"></nav>
+        <div id="top-meta" class="top-meta"></div>
+        <div class="top-actions">
+          <button id="btn-swap" class="tbtn ghost" title="交换左右面板" aria-label="交换左右面板">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h11l-3-3"/><path d="M17 17H6l3 3"/></svg>
+          </button>
+          <button id="btn-publish" class="tbtn primary" disabled>发布</button>
+          <button id="btn-files" class="tbtn" disabled>文件</button>
+        </div>
+      </header>
+
+      <main id="main" class="main">
+        <section id="creator" class="panel" hidden aria-label="创造者">
+          <div class="panel-in">
+            <div class="ph">
+              <div class="ph-left">
+                <div class="ph-ico blue" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 10-10-3-3L5 16l-1 4z"/><path d="M13 6l3 3"/></svg>
+                </div>
+                <div>
+                  <div class="ph-title">创造者</div>
+                  <div class="ph-sub">写稿 · 拟标准</div>
+                </div>
+              </div>
+              <div id="creator-state" class="pill"></div>
+            </div>
+
+            <button id="standard-toggle" class="strip" type="button" aria-expanded="false">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+              <span id="standard-summary">达标标准 · 0 条</span>
+              <span class="strip-chev" aria-hidden="true">▾</span>
+            </button>
+            <div id="standard-list" class="standard-list" hidden></div>
+            <div id="creator-notice" class="notice" hidden></div>
+
+            <div id="creator-stream" class="chat" aria-live="polite"></div>
+
+            <div class="composer">
+              <textarea id="creator-input" rows="1" placeholder="描述修改想法，或粘贴内容…" aria-label="对创造者说"></textarea>
+              <button id="creator-send" class="send-btn" title="发送（Ctrl+Enter）" aria-label="发送">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <div id="splitter" class="splitter" hidden title="拖动调整宽度" role="separator" aria-orientation="vertical"></div>
+
+        <section id="tester" class="panel" hidden aria-label="试验田">
+          <div class="panel-in">
+            <div class="ph">
+              <div class="ph-left">
+                <div class="ph-ico teal" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg>
+                </div>
+                <div>
+                  <div class="ph-title">试验田</div>
+                  <div class="ph-sub">试跑 · 看效果</div>
+                </div>
+              </div>
+              <button id="round-pill" class="pill pill-btn" type="button" title="切换查看轮次"></button>
+            </div>
+
+            <div id="tester-notice" class="notice" hidden></div>
+            <div id="tester-stream" class="chat" aria-live="polite"></div>
+
+            <div class="composer">
+              <textarea id="tester-input" rows="1" placeholder="向试验田发送消息…" aria-label="给试验田发消息"></textarea>
+              <button id="tester-send" class="send-btn" type="button" title="发送（Enter）" aria-label="发送给试验田">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>
+              </button>
+              <button id="tester-accept" class="accept-btn" type="button">验收这一轮</button>
+            </div>
+            <div class="tester-foot">
+              <button id="btn-reopen" class="link-btn" type="button" hidden>重开本轮</button>
+              <span id="tester-round-note" class="foot-note"></span>
+            </div>
+          </div>
+        </section>
+
+        <div id="empty" class="empty" hidden>
+          <svg class="empty-ring" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+            <path d="M60 14c27 0 46 18 46 44 0 27-19 48-47 48C33 106 14 86 14 58 14 32 34 14 60 14Z" stroke="var(--seal)" stroke-width="2.2" stroke-linecap="round" opacity=".55" />
+            <circle cx="84" cy="92" r="3" fill="var(--seal)" opacity=".55" />
+            <path d="M92 108l8 4M98 104l4 8" stroke="var(--seal)" stroke-width="2" stroke-linecap="round" opacity=".45" />
+          </svg>
+          <div class="empty-title">还没有在造的 skill</div>
+          <p class="empty-sub">从一句话想法开始，写、试、判、改、发都在同一张桌面上。</p>
+          <div class="empty-actions">
+            <button id="btn-new" class="tbtn primary big" type="button">新造一个 skill</button>
+            <button id="btn-import" class="tbtn big" type="button">从本机选一个</button>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div id="scrim" class="scrim" hidden></div>
+
+    <aside id="history-drawer" class="drawer drawer-left" hidden aria-label="历史">
+      <div class="drawer-head">
+        <h2>历史</h2>
+        <button class="icon-btn" type="button" data-close="history" aria-label="关闭历史">✕</button>
+      </div>
+      <input id="history-search" class="search-input" type="search" placeholder="搜索 skill…" aria-label="搜索 skill" />
+      <div class="drawer-body">
+        <div class="sec-title">我造过的</div>
+        <div id="project-list" class="list"></div>
+        <div class="sec-title">本机 skill 清单</div>
+        <div id="inventory-list" class="list"></div>
+      </div>
+      <div class="drawer-foot">
+        <button id="btn-settings" class="link-btn" type="button">设置</button>
+        <span id="drawer-foot-note" class="foot-note"></span>
+      </div>
+    </aside>
+
+    <aside id="files-drawer" class="drawer drawer-right wide" hidden aria-label="文件">
+      <div class="drawer-head">
+        <h2>文件</h2>
+        <div class="drawer-tools">
+          <button id="file-new" class="tbtn small" type="button">新建</button>
+          <button id="file-save" class="tbtn small primary" type="button">保存</button>
+        </div>
+        <button class="icon-btn" type="button" data-close="files" aria-label="关闭文件">✕</button>
+      </div>
+      <div class="files-body">
+        <div id="file-tree" class="file-tree"></div>
+        <div class="file-editor">
+          <div id="file-path" class="file-path">选择文件</div>
+          <textarea id="file-content" class="file-content" spellcheck="false" aria-label="文件内容"></textarea>
+          <div class="file-foot">
+            <span id="file-dirty" class="foot-note"></span>
+            <button id="file-delete" class="link-btn danger" type="button">删除这个文件</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div id="modal-root"></div>
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+    <script type="module" src="/skill-studio/app.js"></script>
+  </body>
+</html>

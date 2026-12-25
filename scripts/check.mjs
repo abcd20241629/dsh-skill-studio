@@ -41,7 +41,10 @@ for (const file of files) {
   }
 }
 
-for (const file of files.filter((f) => f.startsWith(path.join(root, 'lib')))) {
+// lib/client.js runs in the browser (window.__ModuleLoader__), so it can only
+// be syntax-checked here, never imported under Node.
+const browserOnly = new Set(['client.js'])
+for (const file of files.filter((f) => f.startsWith(path.join(root, 'lib')) && !browserOnly.has(path.basename(f)))) {
   try {
     await import(pathToFileURL(file).href)
     console.log(`import ok  ${path.relative(root, file)}`)
