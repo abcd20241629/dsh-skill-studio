@@ -13,6 +13,7 @@ const S = {
   project: null,
   report: null,
   lastReport: null,
+  versionLabels: {},
   score: null,
   gate: null,
   creatorBlocks: [],
@@ -83,6 +84,11 @@ function autoGrow(ta) {
   ta.style.height = `${Math.min(120, ta.scrollHeight)}px`
 }
 
+/** Display label for a version number (semver-ish, from the server). */
+function vlab(n) {
+  return (S.versionLabels && S.versionLabels[n]) || `v${n}`
+}
+
 function openRoundOf(project) {
   const list = (project?.rounds || []).filter((r) => r?.status === 'open')
   if (list.length === 0) return null
@@ -148,6 +154,7 @@ async function loadProject(id, { remember = true } = {}) {
   S.project = v.project
   S.report = v.report
   S.lastReport = v.lastReport || null
+  S.versionLabels = v.versionLabels || {}
   S.score = v.score
   S.gate = v.gate
   S.currentId = id
@@ -185,6 +192,7 @@ async function refreshProject({ keepView = false } = {}) {
   S.project = v.project
   S.report = v.report
   S.lastReport = v.lastReport || null
+  S.versionLabels = v.versionLabels || {}
   S.score = v.score
   S.gate = v.gate
   if (!keepView) {
@@ -237,6 +245,7 @@ function clearProject() {
   S.project = null
   S.report = null
   S.lastReport = null
+  S.versionLabels = {}
   S.score = null
   S.gate = null
   S.creatorBlocks = []
@@ -272,10 +281,10 @@ function renderTopbar() {
 
   const meta = []
   if (p) {
-    meta.push(`<button class="meta-btn" type="button" data-action="versions" title="版本档案">${esc(p.displayName)} · v${p.currentVersion || 0}</button>`)
+    meta.push(`<button class="meta-btn" type="button" data-action="versions" title="版本档案">${esc(p.displayName)} · ${vlab(p.currentVersion || 0)}</button>`)
     meta.push('<span class="sep">·</span>')
     meta.push(p.status === 'published'
-      ? `<span class="pill blue">已发布 v${p.publishedVersion ?? p.currentVersion}</span>`
+      ? `<span class="pill blue">已发布 ${vlab(p.publishedVersion ?? p.currentVersion)}</span>`
       : '<span>草稿中</span>')
     meta.push('<span class="sep">·</span>')
     if (S.score?.aligned) {
@@ -307,7 +316,7 @@ function renderCreatorHead() {
   const p = S.project
   if (!p) return
   const state = $('#creator-state')
-  state.textContent = p.status === 'published' ? `已发布 v${p.publishedVersion ?? p.currentVersion}` : '草稿中'
+  state.textContent = p.status === 'published' ? `已发布 ${vlab(p.publishedVersion ?? p.currentVersion)}` : '草稿中'
   state.classList.toggle('blue', p.status === 'published')
 
   const items = p.standard?.items || []
@@ -432,7 +441,7 @@ function reportCardHtml(fresh, stale = false) {
     <div class="report-head">
       <div>
         <div class="report-title">第 ${r.round} 轮验收报告</div>
-        <div class="report-sub">用 v${r.version} · ${total} 条标准</div>
+        <div class="report-sub">用 ${vlab(r.version)} · ${total} 条标准</div>
       </div>
       <div class="score" aria-label="${passed}/${total} 通过">
         <svg width="68" height="68" viewBox="0 0 68 68" aria-hidden="true">
@@ -442,12 +451,12 @@ function reportCardHtml(fresh, stale = false) {
         <span class="score-num">${passed}</span><span class="score-total">/${total}</span>
       </div>
     </div>
-    ${stale ? `<div class="report-stale">当前版本已是 v${S.project.currentVersion}，下面这份是 v${r.version} 的旧报告，仅供翻看。</div>` : ''}
+    ${stale ? `<div class="report-stale">当前版本已是 ${vlab(S.project.currentVersion)}，下面这份是 ${vlab(r.version)} 的旧报告，仅供翻看。</div>` : ''}
     <div class="verdicts">${rows}</div>
     ${notes}
     <div class="report-foot">
       <button class="link-btn" type="button" data-action="view-round" data-round="${r.round}">看这轮试验记录</button>
-      <button class="link-btn" type="button" data-action="open-files">看 v${r.version} 的 skill</button>
+      <button class="link-btn" type="button" data-action="open-files">看 ${vlab(r.version)} 的 skill</button>
       ${canVariant ? '<button class="link-btn" type="button" data-action="make-variant">做个变种</button>' : ''}
     </div>
   </div>`
@@ -492,10 +501,10 @@ function renderTesterHead() {
     pill.textContent = '还没有轮次 ▾'
   } else {
     const st = viewRound.status === 'open'
-      ? `试的是 v${viewRound.version}`
+      ? `试的是 ${vlab(viewRound.version)}`
       : viewRound.status === 'accepted'
-        ? `已验收 · v${viewRound.version}`
-        : `已作废 · v${viewRound.version}`
+        ? `已验收 · ${vlab(viewRound.version)}`
+        : `已作废 · ${vlab(viewRound.version)}`
     pill.textContent = `第 ${viewRound.n} 轮 · ${st} ▾`
   }
 
@@ -504,10 +513,10 @@ function renderTesterHead() {
   if (viewRound && open && viewRound.n !== open.n) {
     nhtml = `正在看第 ${viewRound.n} 轮（只读）<button class="link-btn" type="button" data-action="view-current-round">回到当前轮</button>`
   } else if (p.currentVersion > 0 && open && p.currentVersion > open.version) {
-    nhtml = `新版 v${p.currentVersion} 已就绪，下一轮生效`
+    nhtml = `新版 ${vlab(p.currentVersion)} 已就绪，下一轮生效`
   } else if (p.currentVersion > 0 && !open) {
     const latest = latestRoundOf(p)
-    if (latest && p.currentVersion > latest.version) nhtml = `新版 v${p.currentVersion} 已就绪，下一轮生效`
+    if (latest && p.currentVersion > latest.version) nhtml = `新版 ${vlab(p.currentVersion)} 已就绪，下一轮生效`
   }
   notice.hidden = !nhtml
   notice.innerHTML = nhtml
@@ -517,7 +526,7 @@ function renderTesterHead() {
   const tstop = $('#tester-stop')
   if (tstop) tstop.hidden = !(open && S.viewRound === open.n)
   $('#tester-round-note').textContent = open
-    ? `当前第 ${open.n} 轮 · 试 v${open.version}`
+    ? `当前第 ${open.n} 轮 · 试 ${vlab(open.version)}`
     : latest
       ? `最近一轮：第 ${latest.n} 轮（${latest.status === 'accepted' ? '已验收' : latest.status === 'void' ? '已作废' : '进行中'}）`
       : '还没有轮次'
@@ -564,7 +573,7 @@ function renderTesterControls() {
     const latest = latestRoundOf(p)
     btn.disabled = false
     if (!latest) btn.textContent = '开始第一轮'
-    else if (p.currentVersion > latest.version) btn.textContent = `下一轮 · v${p.currentVersion}`
+    else if (p.currentVersion > latest.version) btn.textContent = `下一轮 · ${vlab(p.currentVersion)}`
     else btn.textContent = '下一轮'
   }
 
@@ -804,7 +813,7 @@ async function openRoundPicker() {
           const current = r.n === S.viewRound ? '（正在看）' : ''
           return `<div class="round-row">
             <b>第 ${r.n} 轮</b>
-            <div class="v-note">试的是 v${r.version} · ${st}${current}</div>
+            <div class="v-note">试的是 ${vlab(r.version)} · ${st}${current}</div>
             <button class="link-btn" type="button" data-action="view-round" data-round="${r.n}">查看</button>
           </div>`
         })
@@ -821,7 +830,7 @@ function openVersions() {
         .map((v) => {
           const cur = v.n === S.project.currentVersion ? ' · 当前' : ''
           return `<div class="version-row">
-            <b>v${v.n}${cur}</b>
+            <b>${vlab(v.n)}${cur}</b>
             <div class="v-note">${esc(v.changeNote || '（没有说明）')}</div>
             <span class="v-time">${esc(fmtTime(v.createdAt))}</span>
             <button class="link-btn" type="button" data-action="from-version" data-version="${v.n}">拿这版重开试验</button>
@@ -833,10 +842,10 @@ function openVersions() {
 }
 
 function confirmFromVersion(n) {
-  confirmModal('拿这版重开试验', `会把 v${n} 的文件写回技能目录（记成新版本），并开一轮新试验；进行中的轮次会作废。`, '重开', async () => {
+  confirmModal('拿这版重开试验', `会把 ${vlab(n)} 的文件写回技能目录（记成新版本），并开一轮新试验；进行中的轮次会作废。`, '重开', async () => {
     await api('round/from-version', { id: S.project.id, version: n })
     await refreshProject()
-    toast(`已回退到 v${n} 重开试验`)
+    toast(`已回退到 ${vlab(n)} 重开试验`)
   })
 }
 
@@ -880,7 +889,7 @@ function renderHistoryLists() {
           return `<div class="list-row${p.id === S.currentId ? ' is-current' : ''}" data-action="open-project" data-id="${esc(p.id)}" role="button" tabindex="0">
             <div class="list-main">
               <div class="list-title">${esc(p.displayName)}</div>
-              <div class="list-sub">v${p.currentVersion} · ${p.status === 'published' ? '已发布' : '草稿中'} · ${p.rounds} 轮</div>
+              <div class="list-sub">${p.currentLabel || `v${p.currentVersion}`} · ${p.status === 'published' ? '已发布' : '草稿中'} · ${p.rounds} 轮</div>
             </div>
             <span class="list-side ${cls}">${score}</span>
             ${del}
@@ -1055,7 +1064,7 @@ async function saveFile() {
     await refreshProject({ keepView: true })
     await loadFileTree()
     renderFiles()
-    toast(v.version ? `已保存，记为 v${v.version.n}` : '没有变化')
+    toast(v.version ? `已保存，记为 ${vlab(v.version.n)}` : '没有变化')
   } catch (err) {
     toast(err.message, true)
   } finally {
@@ -1155,7 +1164,7 @@ function renderPublishModal() {
     <div class="modal-scrim" data-action="modal-close"></div>
     <div class="modal-card" role="dialog" aria-modal="true" aria-label="发布">
       <h2>发布 · ${esc(S.project.displayName)}</h2>
-      <p class="modal-sub">当前版本 v${preview.version}${pub.mode === 'replace' ? ` · 将用原版名字 ${esc(preview.variant.originalName)}` : ''}</p>
+      <p class="modal-sub">当前版本 ${vlab(preview.version)}${pub.mode === 'replace' ? ` · 将用原版名字 ${esc(preview.variant.originalName)}` : ''}</p>
       ${body}
     </div>
   </div>`
