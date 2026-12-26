@@ -147,7 +147,7 @@ async function init() {
     toast(err.message, true)
     clearProject()
   }
-  setInterval(() => { pollTrial(); pollCreator() }, 2500)
+  setInterval(() => { pollTrial(); pollCreator(); pollOpenFile() }, 2500)
   setInterval(() => {
     const el = document.getElementById('thinking-time')
     if (el && S.busy.creator) {
@@ -1268,11 +1268,37 @@ async function openFiles() {
   showScrim(true)
   $('#files-drawer').hidden = false
   await loadFileTree()
-  if (!S.files.path) {
+  const has = (p) => S.files.tree.some((f) => f.path === p)
+  const dirty = Boolean(S.files.path) && S.files.content !== S.files.saved
+  if (S.files.path && has(S.files.path)) {
+    // Re-read from disk on every open: the creator may have rewritten the file
+    // since the drawer was last shown. Never clobber unsaved edits.
+    if (!dirty) await openFile(S.files.path).catch(() => {})
+  } else {
     const first = S.files.tree.find((f) => f.path === 'SKILL.md') || S.files.tree[0]
     if (first) await openFile(first.path).catch(() => {})
+    else {
+      S.files.path = null
+      S.files.content = ''
+      S.files.saved = ''
+    }
   }
   renderFiles()
+}
+
+/** Keep an open, non-dirty file in sync when the creator rewrites it. */
+async function pollOpenFile() {
+  if (!S.project) return
+  const drawer = $('#files-drawer')
+  if (!drawer || drawer.hidden || !S.files.path) return
+  if (S.files.content !== S.files.saved) return
+  const v = await api('file/read', { id: S.project.id, path: S.files.path }).catch(() => null)
+  if (!v || typeof v.content !== 'string') return
+  if (v.content !== S.files.content) {
+    S.files.content = v.content
+    S.files.saved = v.content
+    renderFiles()
+  }
 }
 
 async function loadFileTree() {
