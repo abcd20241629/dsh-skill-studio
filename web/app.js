@@ -262,6 +262,8 @@ function clearProject() {
   S.roundBlocks = []
   S.roundText = ''
   S.viewRound = null
+  S.viewScores = null
+  S.v2 = null
   S.currentId = null
   S.originalChanged = false
   renderAll()
@@ -1121,6 +1123,21 @@ function renderHistoryLists() {
     : '<div class="chat-empty">没有匹配的 skill。</div>'
 }
 
+/** 回到主界面：取消当前项目选择，显示「新造一个 / 从本机选一个」。 */
+async function goHome() {
+  closeAllDrawers()
+  closeModal()
+  await api('project/current', { id: null }).catch(() => {})
+  clearProject()
+  renderTopbar()
+  const st = await api('state').catch(() => null)
+  if (st) {
+    S.projects = st.projects || []
+    S.settings = st.settings || {}
+  }
+  renderHistoryLists()
+}
+
 async function switchProject(id) {
   if (!id) return
   closeAllDrawers()
@@ -1675,6 +1692,11 @@ function bindSplitter() {
 
 function bindEvents() {
   $('#btn-history').addEventListener('click', openHistory)
+  $('#btn-home').addEventListener('click', goHome)
+  $('#btn-new-drawer').addEventListener('click', () => {
+    closeAllDrawers()
+    openNewProject()
+  })
   $('#btn-swap').addEventListener('click', swapPanes)
   $('#btn-publish').addEventListener('click', openPublish)
   $('#btn-files').addEventListener('click', openFiles)

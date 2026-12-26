@@ -13,6 +13,10 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 3"/></svg>
           历史
         </button>
+        <button id="btn-home" class="tbtn ghost" title="回到主界面（新造一个 skill / 从本机选一个）" aria-label="回到主界面">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>
+          主界面
+        </button>
         <div class="brand"><span class="brand-dot" aria-hidden="true"></span><span>skill 创造台</span></div>
         <nav id="flow" class="flow" aria-label="流程"></nav>
         <div id="top-meta" class="top-meta"></div>
@@ -124,6 +128,7 @@
       </div>
       <input id="history-search" class="search-input" type="search" placeholder="搜索 skill…" aria-label="搜索 skill" />
       <div class="drawer-body">
+        <button id="btn-new-drawer" class="tbtn primary drawer-new" type="button">＋ 新造一个 skill</button>
         <div class="sec-title">我造过的</div>
         <div id="project-list" class="list"></div>
         <div class="sec-title">本机 skill 清单</div>
