@@ -1774,6 +1774,17 @@ details.tool-row { background: transparent; border: 0; border-bottom: 1px solid 
   font-family: var(--font-mono);
   color: var(--ink);
 }
+.score-attempt {
+  margin-left: 7px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.045);
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
 .score-meta {
   color: var(--ink-3);
 }

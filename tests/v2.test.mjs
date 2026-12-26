@@ -318,3 +318,91 @@ test('v2 HTTP routes: overview/get, trial/blocks, score/human, memory', async ()
     await new Promise((resolve) => server.close(resolve))
   }
 })
+
+test('single-turn case tested twice: each score has its own attempt, window and anchor', async () => {
+  const host = makeHost()
+  const studio = createStudioV2(host)
+  const project = await makeProject('v2-repeat')
+  await writeStandardFromItems(project, [{ id: 's1', text: 'A' }])
+  const trial = await studio.openTrial(project, { sync: true })
+
+  await studio.testerSend(project, { caseId: 'T1', text: 'first ask' })
+  const first = await studio.submitScore(project, { caseId: 'T1' })
+  assert.equal(first.attempt, 1)
+  assert.equal(first.id, 't1-T1-1')
+  assert.ok(Number.isFinite(first.anchorSeq))
+  assert.ok(Number.isFinite(first.toSeq))
+
+  await studio.testerSend(project, { caseId: 'T1', text: 'second ask' })
+  const second = await studio.submitScore(project, { caseId: 'T1' })
+  assert.equal(second.attempt, 2)
+  assert.equal(second.id, 't1-T1-2')
+  assert.ok(second.fromSeq >= first.toSeq)
+  assert.ok(second.anchorSeq > first.anchorSeq)
+
+  // each transcript only contains its own run, not the previous one
+  const text1 = await fs.readFile(first.transcriptPath, 'utf8')
+  const text2 = await fs.readFile(second.transcriptPath, 'utf8')
+  assert.match(text1, /first ask/)
+  assert.doesNotMatch(text1, /second ask/)
+  assert.match(text2, /second ask/)
+  assert.doesNotMatch(text2, /first ask/)
+
+  // both runs exist in the trial; both scores are listed; latestByCase = attempt 2
+  const trialDoc = JSON.parse(await fs.readFile(path.join(tmp, 'studio', 'projects', project.id, 'trials', String(trial.n), 'trial.json'), 'utf8'))
+  assert.deepEqual(trialDoc.cases.map((c) => [c.caseId, c.attempt, c.status]), [['T1', 1, 'scored'], ['T1', 2, 'scored']])
+  const fresh = await loadProject(project.id)
+  const scores = await studio.scoresFor(fresh, { trialN: trial.n })
+  assert.deepEqual(scores.map((s) => s.attempt), [1, 2])
+  const ov = await studio.overview(fresh)
+  assert.equal(ov.scores.length, 2)
+  assert.equal(ov.latestByCase.length, 1)
+  assert.equal(ov.latestByCase[0].attempt, 2)
+
+  // submitting again without a new send is idempotent (no duplicate card)
+  const again = await studio.submitScore(fresh, { caseId: 'T1' })
+  assert.equal(again.id, second.id)
+  assert.equal((await studio.scoresFor(fresh, { trialN: trial.n })).length, 2)
+})
+
+test('multi-turn flow of one case is one attempt, anchored to its final assistant output', async () => {
+  const host = makeHost()
+  const studio = createStudioV2(host)
+  const project = await makeProject('v2-multi')
+  await writeStandardFromItems(project, [{ id: 's1', text: 'A' }])
+  const trial = await studio.openTrial(project, { sync: true })
+
+  await studio.testerSend(project, { caseId: 'T1', text: 'turn one' })
+  await studio.testerSend(project, { caseId: 'T1', text: 'turn two' })
+  const score = await studio.submitScore(project, { caseId: 'T1' })
+  assert.equal(score.attempt, 1)
+  const text = await fs.readFile(score.transcriptPath, 'utf8')
+  assert.match(text, /turn one/)
+  assert.match(text, /turn two/)
+  const trialDoc = JSON.parse(await fs.readFile(path.join(tmp, 'studio', 'projects', project.id, 'trials', String(trial.n), 'trial.json'), 'utf8'))
+  assert.equal(trialDoc.cases.length, 1)
+  assert.equal(trialDoc.cases[0].anchorSeq, score.anchorSeq)
+})
+
+test('old score without anchor falls back to its trial case lastSeq', async () => {
+  const host = makeHost()
+  const studio = createStudioV2(host)
+  const project = await makeProject('v2-legacy-anchor')
+  await writeStandardFromItems(project, [{ id: 's1', text: 'A' }])
+  const trial = await studio.openTrial(project, { sync: true })
+  await studio.testerSend(project, { caseId: 'T1', text: 'hello' })
+  const score = await studio.submitScore(project, { caseId: 'T1' })
+  // simulate a score written by the previous version (no anchor fields)
+  const scoreFile = path.join(tmp, 'studio', 'projects', project.id, 'scores', `${score.id}.json`)
+  const raw = JSON.parse(await fs.readFile(scoreFile, 'utf8'))
+  delete raw.anchorSeq
+  delete raw.toSeq
+  delete raw.fromSeq
+  delete raw.attempt
+  await fs.writeFile(scoreFile, JSON.stringify(raw, null, 2))
+  const fresh = await loadProject(project.id)
+  const list = await studio.scoresFor(fresh, { trialN: trial.n })
+  assert.equal(list.length, 1)
+  assert.equal(list[0].attempt, 1)
+  assert.equal(list[0].anchorSeq, score.anchorSeq)
+})

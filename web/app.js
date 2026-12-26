@@ -589,9 +589,11 @@ function scoreCardHtml(score) {
   const pending = (score.pendingHuman || []).length
   const humanPass = (score.humanVerdicts || []).filter((v) => v.result === 'pass').length
   const humanTotal = (score.humanVerdicts || []).length + pending
+  const attempt = Number.isFinite(score.attempt) && score.attempt > 0 ? score.attempt : null
+  const attemptTag = attempt !== null ? `<span class="score-attempt">第 ${attempt} 次交卷</span>` : ''
   return `<div class="score-card" id="score-${esc(score.id)}">
     <div class="score-head">
-      <span class="score-case">${esc(score.caseId)}</span>
+      <span class="score-case">${esc(score.caseId)}${attemptTag}</span>
       <span class="score-meta">agent ${score.passed}/${score.total} · 人工 ${humanPass}/${humanTotal}${pending ? ` · 待你判 ${pending}` : ''}</span>
     </div>
     <div class="score-body">
@@ -642,25 +644,41 @@ function renderTesterStream() {
   const p = S.project
   const v2 = S.v2
   const viewingLatest = v2?.trial && S.viewRound === v2.trial.n
-  const scores = viewingLatest ? (v2.latestByCase || []) : (S.viewScores || [])
-  const caseSeq = new Map((viewingLatest ? (v2?.trial?.cases || []) : []).map((c) => [c.caseId, c.lastSeq]))
-  const cards = scores
-    .map((s) => ({ score: s, lastSeq: Number.isFinite(caseSeq.get(s.caseId)) ? caseSeq.get(s.caseId) : Number.POSITIVE_INFINITY }))
-    .sort((a, b) => a.lastSeq - b.lastSeq)
+  // Show every score of the trial (a case can be tested several times), not
+  // only the latest one per case.
+  const scores = viewingLatest ? (v2.scores || []) : (S.viewScores || [])
+
+  // Place each score card after the block it anchors to (the judge's last
+  // assistant output). `anchorSeq` is exact for new scores; old scores only
+  // have toSeq/lastSeq (may sit a few events later, e.g. turn/end), so resolve
+  // to the last block with seq <= anchor.
+  const cardsAt = new Map()
+  for (const s of scores) {
+    const anchor = Number.isFinite(s.anchorSeq) ? s.anchorSeq
+      : Number.isFinite(s.toSeq) ? s.toSeq
+        : Number.isFinite(s.lastSeq) ? s.lastSeq : null
+    let idx = blocks.length - 1
+    if (anchor !== null && blocks.length > 0) {
+      idx = -1
+      for (let i = 0; i < blocks.length; i += 1) {
+        if (Number.isFinite(blocks[i].seq) && blocks[i].seq <= anchor) idx = i
+      }
+      if (idx < 0) idx = 0
+    }
+    if (idx < 0) idx = 0
+    if (!cardsAt.has(idx)) cardsAt.set(idx, [])
+    cardsAt.get(idx).push(s)
+  }
+  for (const list of cardsAt.values()) {
+    list.sort((a, b) => (Number(a.attempt) || 0) - (Number(b.attempt) || 0)
+      || String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+  }
+
   let html = ''
   if (blocks.length > 0) {
-    let ci = 0
     for (let i = 0; i < blocks.length; i += 1) {
-      const b = blocks[i]
-      html += blockHtml(b, i >= S.roundSeen, { who: 'tester', idx: i })
-      while (ci < cards.length && Number.isFinite(blocks[i].seq) && Number(blocks[i].seq) >= cards[ci].lastSeq) {
-        html += scoreCardHtml(cards[ci].score)
-        ci += 1
-      }
-    }
-    while (ci < cards.length) {
-      html += scoreCardHtml(cards[ci].score)
-      ci += 1
+      html += blockHtml(blocks[i], i >= S.roundSeen, { who: 'tester', idx: i })
+      for (const s of cardsAt.get(i) || []) html += scoreCardHtml(s)
     }
   } else if (S.roundText) {
     html = `<pre class="transcript-text">${esc(S.roundText)}</pre>`
@@ -670,6 +688,9 @@ function renderTesterStream() {
     html = '<div class="chat-empty">还没有实验田。点右下角「开启新实验田」。</div>'
   } else {
     html = '<div class="chat-empty">这片实验田还没有对话。创造者会把测试词发进来。</div>'
+  }
+  if (blocks.length === 0) {
+    for (const list of cardsAt.values()) for (const s of list) html += scoreCardHtml(s)
   }
   S.roundSeen = blocks.length
   setStream(el, html)
