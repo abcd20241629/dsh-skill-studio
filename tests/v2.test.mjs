@@ -523,3 +523,21 @@ test('force open: user can skip pending human verdicts and retest; old cards sta
   assert.equal(old.length, 1)
   assert.deepEqual(old[0].pendingHuman, ['h1'])
 })
+
+test('promptCreator retries once when a turn ends with no visible text', async () => {
+  const { promptCreator } = await import('../lib/http.js')
+  const host = makeHost()
+  const project = await makeProject('v2-empty-reply')
+  project.creatorSessionId = `creator-${project.id}`
+  await saveProject(project)
+  let calls = 0
+  host.prompt = async (sessionId, text) => {
+    calls += 1
+    host.prompts.push({ sessionId, text })
+    return calls === 1 ? '' : '好的，这是正文'
+  }
+  const reply = await promptCreator(host, await loadProject(project.id), 'hi')
+  assert.equal(reply, '好的，这是正文')
+  assert.equal(calls, 2)
+  assert.match(host.prompts[1].text, /没有产出任何正文/)
+})
