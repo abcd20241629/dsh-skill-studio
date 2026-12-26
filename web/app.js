@@ -1441,12 +1441,19 @@ function renderPublishModal() {
       </div>`
     : ''
   const gh = preview.github || { configured: false, enabled: false, default: false }
-  const ghChecked = pub.syncGithub && gh.configured
+  const ghChecked = Boolean(pub.syncGithub)
+  const ghHint = gh.configured
+    ? (ghChecked
+        ? '已配置 GitHub 仓库：点「确认发布」时会同时上传到 GitHub。'
+        : '不勾选就只发布到本机技能库，不会上传 GitHub。')
+    : (ghChecked
+        ? `还没配置 GitHub 仓库：这次仍只会发布到本机技能库，不会上传。请先 <button class="link-btn" type="button" data-action="open-settings">去设置</button> 填 GitHub 仓库目录，再发布。`
+        : '还没配置 GitHub 仓库；不勾选就只发布到本机技能库。要同步 GitHub 请先 <button class="link-btn" type="button" data-action="open-settings">去设置</button> 填仓库目录。')
   const nameInvalid = Boolean(pub.error)
   const body = `${modes}
     <div class="field"><label for="pub-name">名字（目录名：英文小写字母、数字、连字符）</label><input id="pub-name" class="${nameInvalid ? 'is-invalid' : ''}" value="${esc(pub.skillName)}" autocomplete="off" aria-invalid="${nameInvalid ? 'true' : 'false'}"${variant && pub.mode === 'replace' ? ' disabled' : ''}>${nameInvalid ? `<div class="field-error" role="alert">${esc(pub.error)}</div>` : ''}<div class="field-hint">目录名只能用英文小写字母、数字和连字符（-），例如 nsfw-costume-design；中文显示名不受影响（当前：${esc(S.project.displayName)}）。</div></div>
     <div class="field"><label for="pub-desc">一句话描述（日常会话里判断要不要想起它）</label><textarea id="pub-desc" rows="3">${esc(pub.description || '')}</textarea></div>
-    <div class="field"><label class="pub-check"><input id="pub-github" type="checkbox"${ghChecked ? ' checked' : ''}${gh.configured ? '' : ' disabled'}><span>同时发布到 GitHub</span></label><div class="field-hint">${gh.configured ? '不勾选就只发布到本机技能库，不会上传 GitHub。' : '还没配置 GitHub 仓库（设置里填本地仓库目录后才能勾选）；这次只会发布到本机技能库。'}</div></div>
+    <div class="field"><label class="pub-check"><input id="pub-github" type="checkbox"${ghChecked ? ' checked' : ''}><span>同时发布到 GitHub</span></label><div class="field-hint">${ghHint}</div></div>
     ${warn ? `<div class="modal-warn">${esc(warn)}</div>` : ''}
     <p class="modal-sub">名字和一句话描述已从 SKILL.md 自动带入，直接「确认发布」即可（想改也可以改）。发布前草稿只待在项目隔离区；发布后才会复制进本机技能库。</p>
     <div class="modal-actions">
@@ -1857,6 +1864,11 @@ function bindEvents() {
   })
   document.addEventListener('change', (e) => {
     const t = e.target
+    if (t && t.id === 'pub-github' && S.publish) {
+      S.publish.syncGithub = Boolean(t.checked)
+      renderPublishModal()
+      return
+    }
     if (!t || !t.id || !/^st-role-(creator|auditor|tester)-select$/.test(t.id)) return
     const key = t.id.replace(/^st-role-/, '').replace(/-select$/, '')
     const box = document.getElementById(`st-role-${key}-custom`)
@@ -1881,6 +1893,9 @@ async function onDocumentClick(e) {
     switch (action) {
       case 'modal-close':
         closeModal()
+        break
+      case 'open-settings':
+        await openSettings()
         break
       case 'modal-confirm': {
         const fn = S.modalConfirm
