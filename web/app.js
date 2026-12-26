@@ -297,7 +297,7 @@ function renderTopbar() {
     meta.push('<span class="sep">·</span>')
     meta.push(p.status === 'published'
       ? `<span class="pill blue">已发布 ${vlab(p.publishedVersion ?? p.currentVersion)}</span>`
-      : '<span>草稿中</span>')
+      : '<span title="草稿在项目隔离区，发布后才进本机技能库">草稿 · 隔离区</span>')
     meta.push('<span class="sep">·</span>')
     const v2view = S.v2?.view
     if (v2view) {
@@ -337,7 +337,7 @@ function renderCreatorHead() {
   const p = S.project
   if (!p) return
   const state = $('#creator-state')
-  state.textContent = p.status === 'published' ? `已发布 ${vlab(p.publishedVersion ?? p.currentVersion)}` : '草稿中'
+  state.textContent = p.status === 'published' ? `已发布 ${vlab(p.publishedVersion ?? p.currentVersion)}` : '草稿 · 隔离区'
   state.classList.toggle('blue', p.status === 'published')
 
   const items = p.standard?.items || []
@@ -1151,7 +1151,7 @@ async function switchProject(id) {
 function deleteProjectFlow(id) {
   const p = S.projects.find((x) => x.id === id)
   if (!p) return
-  confirmModal('删除草稿', `确定删除草稿「${p.displayName}」吗？它在本机技能库里的草稿目录会被移进回收站，之后可以重新建同名。`, '删除', async () => {
+  confirmModal('删除草稿', `确定删除草稿「${p.displayName}」吗？草稿只在项目隔离区里，删除后会移进回收站；本机技能库不会被动到。之后可以重新建同名。`, '删除', async () => {
     await api('project/delete', { id })
     const st = await api('state')
     S.projects = st.projects || []
@@ -1175,7 +1175,7 @@ async function importSkill(name) {
   const item = S.inventory.find((s) => s.name === name)
   const desc = item && item.writable === false
     ? `「${name}」是只读的（内置/插件自带），会复制成一份可写的草稿来体检，原版不动。`
-    : `把「${name}」拉进工位体检：先读它、拟标准，再开第 1 轮。`
+    : `把「${name}」复制一份进隔离草稿区体检：先读它、拟标准，再开第 1 轮。原版留在技能库不动。`
   confirmModal('拉进来体检？', desc, '拉进来', async () => {
     const v = await api('project/import', { skillName: name })
     closeAllDrawers()
@@ -1190,7 +1190,7 @@ function openVariant() {
   const def = `${original}-variant`
   openModal(modalShell(
     '做个变种',
-    `原版「${original}」会从技能库挪进旧版存放区备份，变种用新名字进技能库开始迭代。发布时再选「取代原版」或「与原版共存」。`,
+    `原版「${original}」留在技能库不动；变种用新名字在隔离草稿区里继续做。发布时再选「取代原版」或「与原版共存」。`,
     `<div class="field"><label for="var-name">变种的新名字（目录名，kebab-case）</label><input id="var-name" value="${esc(def)}" autocomplete="off"></div>`,
     '<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="variant-submit">建立变种</button>',
   ))
@@ -1366,7 +1366,7 @@ function renderPublishModal() {
             <b>取代原版</b><span>变种接管原版名字；原版留在存放区（可还原）</span>
           </button>
           <button class="choice${pub.mode === 'coexist' ? ' is-on' : ''}" type="button" data-action="publish-mode" data-mode="coexist">
-            <b>与原版共存</b><span>原版挪回技能库；变种保留自己的新名字</span>
+            <b>与原版共存</b><span>原版保留在技能库；变种用自己的新名字安装</span>
           </button>
         </div>
       </div>`
@@ -1375,7 +1375,7 @@ function renderPublishModal() {
     <div class="field"><label for="pub-name">名字（目录名）</label><input id="pub-name" value="${esc(pub.skillName)}" autocomplete="off"${variant && pub.mode === 'replace' ? ' disabled' : ''}></div>
     <div class="field"><label for="pub-desc">一句话描述（日常会话里判断要不要想起它）</label><textarea id="pub-desc" rows="3">${esc(pub.description || '')}</textarea></div>
     ${warn ? `<div class="modal-warn">${esc(warn)}</div>` : ''}
-    <p class="modal-sub">发布后：本地技能库状态改为「已发布」，并自动同步一次 GitHub（如果已配置）。</p>
+    <p class="modal-sub">发布前草稿只待在项目隔离区。发布后：草稿才被复制进本机技能库（状态改为「已发布」），并自动同步一次 GitHub（如果已配置）。</p>
     <div class="modal-actions">
       <button class="tbtn" type="button" data-action="modal-close">再改改</button>
       <button class="tbtn primary" type="button" data-action="publish-confirm"${S.busy.publish ? ' disabled' : ''}>${S.busy.publish ? '发布中…' : '确认发布'}</button>

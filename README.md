@@ -85,13 +85,13 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 | 路由 | 入参 | 说明 |
 |---|---|---|
 | `state` | `{}` | 项目摘要列表、当前项目、设置 |
-| `project/create` | `{ displayName, description, skillName? }` | 新建草稿：在 `$DSH_HOME/skills/<skillName>` 建目录、建创造者会话并注入「创造者须知」 |
-| `project/import` | `{ skillName, displayName?, newName?, description? }` | 本机用户目录里的 skill：引入工位（快照 v1，by=import，原目录原地编辑）；内置/插件只读 skill：把正文复制成新的可写草稿（默认名 `<skillName>-copy`，可用 `newName` 指定），原版不动 |
+| `project/create` | `{ displayName, description, skillName? }` | 新建草稿：在隔离草稿区 `$SKILL_STUDIO_HOME/projects/<id>/skill/` 建目录、建创造者会话并注入「创造者须知」；**不写本机技能库** |
+| `project/import` | `{ skillName, displayName?, newName?, description? }` | 本机用户目录里的 skill：把已安装版本复制进项目隔离草稿区（快照 v1，by=import），原版留在技能库不动；内置/插件只读 skill：把正文复制成隔离草稿（默认名 `<skillName>-copy`，可用 `newName` 指定），原版不动 |
 | `project/current` | `{ id }` | 记住当前项目 |
-| `project/delete` | `{ id }` | 删除草稿项目（只允许非 published）。`origin.type === 'new'` 的草稿会把它在技能库里的**目录一起移进 `$SKILL_STUDIO_HOME/_trash/<id>/`**，之后同名可以重建；`existing`（导入的现成 skill）只删项目数据，不动原目录；变种草稿删除时变种目录进 `_trash`、原版从 `archive/<id>/` 挪回技能库 |
+| `project/delete` | `{ id }` | 删除草稿项目（只允许非 published）。草稿只在项目自己的 `skill/` 隔离区，删除时移进 `$SKILL_STUDIO_HOME/_trash/<id>/<skillName>`，**本机技能库不动**；旧版遗留变种（原版在存放区）删除时把原版放回技能库 |
 | `project/get` | `{ id }` | `{ project, report, lastReport, score, gate, standard }`；`lastReport` 是最近一份已验收报告（即使和当前版本/标准对不齐，界面仍以「旧报告」显示） |
 | `project/sync` | `{ id }` | 拉 standard.json 回来 + 变化则记新版本（by=creator） |
-| `project/variant` | `{ id, newName?, displayName? }` | 体检后做变种：原版目录从技能库挪进 `archive/<id>/<原版名>`；按当前版本快照写一份新名字的草稿进技能库；`origin.movedOut=true`；通知创造者继续在新目录做 |
+| `project/variant` | `{ id, newName?, displayName? }` | 体检后做变种：原版留在技能库不动；项目改名为新名字，草稿仍在隔离区继续做；`origin.variant=true`；发布时再选 replace/coexist |
 | `project/original-status` | `{ id }` | 体检中原版是否被改动：`{ applicable, changed, originalName }`（当前文件 hash 与 v1 快照不一致即 changed） |
 | `project/restore-original` | `{ id }` | 用体检前的底（by=import 的那一版）还原原版目录 |
 | `round/from-version` | `{ id, version }` | 「拿这版重开试验」：作废当前 open 轮 → 把 vN 快照写回技能目录（记成新版本）→ 开新轮 |
@@ -115,7 +115,7 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 | `file/write` | `{ id, path, content }` | 写文件但不记版本、不通知（下一次 sync 记版本） |
 | `inventory/list` | `{}` | 本机技能清单（用户目录可写 + host `ctx.skills.list()` 补的非用户只读条目） |
 | `publish/preview` | `{ id, skillName?, description?, mode? }` | 返回 `{ gate, nameConflict, fields, version, status, publishedVersion, variant }`；变种时 `variant = { originalName, modes: ['replace','coexist'] }`，`mode=replace` 时 fields.skillName 是原版名 |
-| `publish` | `{ id, skillName?, description?, mode? }` | 改 SKILL.md frontmatter 的 name/description → 标 published → 同步 GitHub（未配置返回 unconfigured）。变种必须传 `mode`：`replace` = 变种接管原版名字、原版留在存放区；`coexist` = 原版从存放区挪回技能库、变种保留新名字 |
+| `publish` | `{ id, skillName?, description?, mode? }` | **唯一写本机技能库的入口**：改隔离草稿 SKILL.md frontmatter 的 name/description → 复制进 `$DSH_HOME/skills/<skillName>/`（覆盖本项目自己的已安装副本；别人的目录报 `name-taken`）→ 标 published → 同步 GitHub（未配置返回 unconfigured）。改名发布时移除旧的自有副本。变种必须传 `mode`：`replace` = 变种用原版名字安装、原版备份进 `archive/<id>/`；`coexist` = 原版保留在技能库、变种用新名字安装 |
 | `settings/get` | `{}` | 设置（github、roles、currentId） |
 | `settings/set` | `{ github?, roles? }` | 改设置 |
 | `models/list` | `{}` | 宿主 `llm` 的 provider / model 目录，给设置弹窗做下拉选择 |
@@ -123,7 +123,7 @@ curl -s -X POST http://127.0.0.1:3080/api/skill-studio/state -H "content-type: a
 ## 完整闭环（CLI 示例）
 
 ```powershell
-# 1. 造一个新 skill（草稿目录直接进本机技能库）
+# 1. 造一个新 skill（草稿在项目隔离区，发布后才进本机技能库）
 node scripts/studio.mjs project/create '{"displayName":"打个招呼","skillName":"studio-demo-hello","description":"演示"}'
 # → value.project.id = st-xxxx
 
@@ -155,12 +155,14 @@ node scripts/studio.mjs publish '{"id":"st-xxxx","description":"一句话描述"
 
 - 工位数据：`$SKILL_STUDIO_HOME`（缺省 `$DSH_HOME/skill-studio`）
   - `projects/<id>/studio.json`：项目、版本列表、标准（含历史）、轮次
+  - `projects/<id>/skill/`：**隔离草稿目录**（创造者与文件编辑器只写这里）
   - `projects/<id>/standard.json`：创造者写的标准（`{ items: [{id,text}] }`）
   - `projects/<id>/versions/v<n>/`：版本快照（只含技能目录文件）
   - `projects/<id>/reports/r<n>.json`：验收报告
   - `projects/<id>/rounds/r<n>.transcript.txt`：转录快照
   - `settings.json`：currentId、github.repoDir、roles
-- 草稿 skill 目录：`$DSH_HOME/skills/<skillName>/`（直接放本机技能库，所有会话可见）
+- 草稿 skill 目录：`$SKILL_STUDIO_HOME/projects/<id>/skill/`（隔离区；**草稿绝不出现在本机技能库**）
+- 已发布 skill 目录：`$DSH_HOME/skills/<skillName>/`（只有 `publish` 才会写；所有会话可见）
 - 旧版存放区：`$SKILL_STUDIO_HOME/archive/<id>/`（路径函数已备，变种挪出流程留给后续任务）
 
 ## 实测修正（对齐真实 DSH API）
@@ -218,3 +220,12 @@ node scripts/studio.mjs publish '{"id":"st-xxxx","description":"一句话描述"
 - 看门狗（lib/index.js 5s tick）：loop 为 running 且创造者空闲时，host 发「[host·自动循环] 继续」叫醒它；用户对创造者说话/点停止会把 loop 置 paused。
 - 记忆：用户说「记住……」→ 创造者写 memory（全局或项目）→ 新创造者会话的须知里直接注入记忆正文；设置弹窗新增「创造者记忆」管理（添加/删除）。
 - 前端：试验田按钮「开启新实验田」；分数卡挂在对应 case 最后一条回复下；人工检查点有「过 / 不过」+ 理由输入框（不过必填）；顶栏显示最近一次交卷的通过数 + 自动循环状态。
+
+### v2.1 草稿隔离（2026-12-26）
+
+- 项目工作副本：`projects/<id>/skill/`（`paths.projectWorkDir`）。新版本快照 `versions/v<n>/`、文件读写、文件编辑、`restore-original`、`round/from-version` 全部只碰这个隔离目录。
+- 本机技能库 `$DSH_HOME/skills/` 只在 `publish` 时被写：由 `isolation.installToLibrary` 先复制到 staging 再原子替换目标目录；`project.publishedName` 记录本项目的自有安装副本，`project/variant`（`origin.variant`）之前，同名覆盖仅允许自有副本，外来目录一律 `name-taken`。
+- 创造者须知 v5：告知创造者隔离草稿区路径，且技能库只读、不要直接写。老会话下次发消息会自动重注入。
+- 发布后继续改草稿不影响已安装版本；再点发布才覆盖。改名发布会移除旧的自有安装副本 + GitHub 侧删除旧名目录（`syncPublished action:'delete'`）。
+- 旧数据迁移（`lib/isolation.js` `migrateDrafts`，首次请求/工具调用时一次性执行）：老的新建草稿从技能库**移出**到项目隔离区；导入的原版 / 已发布项目把技能库副本**复制**进隔离区并留在技能库；旧变种（原版在 archive）迁移后 `origin.variant=true`；技能库缺失但有版本快照时用最新快照播种隔离区。
+- 删除草稿：只把隔离草稿移进 `_trash`，不碰技能库；变种/导入场景不再改动已安装原版。

@@ -12,6 +12,7 @@ process.env.SKILL_STUDIO_HOME = path.join(tmp, 'studio')
 const { makeRoutes } = await import('../lib/http.js')
 
 const skillsRoot = path.join(tmp, 'dsh', 'skills')
+const workDir = (id) => path.join(tmp, 'studio', 'projects', id, 'skill')
 
 function userEvent(seq, text, kind = 'user') {
   return {
@@ -147,7 +148,8 @@ test('create → creator message → auto round1 → prompt → transcript → a
   host.setOnPrompt(async (sessionId, text) => {
     if (sessionId !== project.creatorSessionId) return
     if (!text.includes('打个招呼') || !text.includes('标准')) return
-    const dir = path.join(skillsRoot, 'http-demo')
+    const dir = workDir(createdId)
+    await fs.mkdir(dir, { recursive: true })
     await fs.writeFile(
       path.join(dir, 'SKILL.md'),
       '---\nname: http-demo\ndescription: 打招呼\n---\n\n# 打个招呼\n\n先问候再列三条。\n',
@@ -204,7 +206,7 @@ test('create → creator message → auto round1 → prompt → transcript → a
 
   // live skill edited after round start → a session without the brief still gets the frozen v1 text
   const originalSkill = '---\nname: http-demo\ndescription: 打招呼\n---\n\n# 打个招呼\n\n先问候再列三条。\n'
-  await fs.writeFile(path.join(skillsRoot, 'http-demo', 'SKILL.md'), '---\nname: http-demo\ndescription: x\n---\n\n# 第二版正文\n')
+  await fs.writeFile(path.join(workDir(createdId), 'SKILL.md'), '---\nname: http-demo\ndescription: x\n---\n\n# 第二版正文\n')
   host.sessions.get(round1.sessionId).events = []
   // pretend the session lost its brief (old session / inject unavailable): drop the remembered flag too
   const studioFile = path.join(tmp, 'studio', 'projects', createdId, 'studio.json')
@@ -224,7 +226,7 @@ test('create → creator message → auto round1 → prompt → transcript → a
   assert.match(payload, /先问候再列三条/)
   assert.doesNotMatch(payload, /第二版正文/)
   assert.match(payload, /第三次$/)
-  await fs.writeFile(path.join(skillsRoot, 'http-demo', 'SKILL.md'), originalSkill)
+  await fs.writeFile(path.join(workDir(createdId), 'SKILL.md'), originalSkill)
 
   const accepted = await post('round/accept', { id: createdId })
   assert.equal(accepted.status, 200, JSON.stringify(accepted))
@@ -435,18 +437,21 @@ test('inventory/list merges local skills and host extras', async () => {
   assert.equal(list.value.skills.find((s) => s.name === 'http-demo').writable, true)
 })
 
-test('project/delete moves a studio-created draft out of the skill library so the name can be reused', async () => {
+test('project/delete moves the isolated draft out of the store so the name can be reused', async () => {
   const created = await post('project/create', { skillName: 'trash-me', displayName: 'Trash' })
   assert.equal(created.status, 200, JSON.stringify(created))
   const id = created.value.project.id
-  await fs.writeFile(path.join(skillsRoot, 'trash-me', 'SKILL.md'), '---\nname: trash-me\ndescription: d\n---\n')
-  assert.ok((await fs.stat(path.join(skillsRoot, 'trash-me'))).isDirectory())
+  await fs.writeFile(path.join(workDir(id), 'SKILL.md'), '---\nname: trash-me\ndescription: d\n---\n')
+  // 草稿留在隔离区，不进本机技能库
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'trash-me')), (e) => e.code === 'ENOENT')
 
   const del = await post('project/delete', { id })
   assert.equal(del.status, 200, JSON.stringify(del))
   assert.ok(del.value.trashedTo)
-  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'trash-me')), (e) => e.code === 'ENOENT')
+  await assert.rejects(() => fs.stat(path.join(workDir(id), 'SKILL.md')), (e) => e.code === 'ENOENT')
   assert.ok((await fs.stat(path.join(del.value.trashedTo, 'SKILL.md'))).isFile())
+  // 技能库始终没有被碰
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'trash-me')), (e) => e.code === 'ENOENT')
 
   const again = await post('project/create', { skillName: 'trash-me', displayName: 'Trash again' })
   assert.equal(again.status, 200, JSON.stringify(again))
@@ -463,15 +468,17 @@ test('project/import copies a read-only bundled skill into a new writable draft'
   assert.equal(project.origin.originalName, 'bundled-x')
   assert.equal(project.currentVersion, 1)
   assert.equal(imported.value.copiedFrom, 'bundled-x')
-  const text = await fs.readFile(path.join(skillsRoot, 'bundled-x-copy', 'SKILL.md'), 'utf8')
+  const text = await fs.readFile(path.join(workDir(project.id), 'SKILL.md'), 'utf8')
   assert.match(text, /name: bundled-x-copy/)
   assert.match(text, /内置技能正文/)
+  // 只读 skill 复制为草稿后同样隔离在项目目录里，不进技能库
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'bundled-x-copy')), (e) => e.code === 'ENOENT')
 
   // a custom new name also works
   const custom = await post('project/import', { skillName: 'bundled-x', newName: 'bundled-renamed' })
   assert.equal(custom.status, 200, JSON.stringify(custom))
   assert.equal(custom.value.project.skillName, 'bundled-renamed')
-  assert.ok((await fs.stat(path.join(skillsRoot, 'bundled-renamed', 'SKILL.md'))).isFile())
+  assert.ok((await fs.stat(path.join(workDir(custom.value.project.id), 'SKILL.md'))).isFile())
 })
 
 test('creator and tester sessions are created with their role', async () => {
@@ -483,10 +490,10 @@ test('creator and tester sessions are created with their role', async () => {
 test('round/from-version restores an old version as a new version and opens a new round', async () => {
   const created = await post('project/create', { skillName: 'version-demo', displayName: 'V' })
   const id = created.value.project.id
-  await fs.writeFile(path.join(skillsRoot, 'version-demo', 'SKILL.md'), '---\nname: version-demo\ndescription: v1\n---\nV1\n')
+  await fs.writeFile(path.join(workDir(id), 'SKILL.md'), '---\nname: version-demo\ndescription: v1\n---\nV1\n')
   const sync1 = await post('project/sync', { id })
   assert.equal(sync1.value.project.currentVersion, 1)
-  await fs.writeFile(path.join(skillsRoot, 'version-demo', 'SKILL.md'), '---\nname: version-demo\ndescription: v2\n---\nV2\n')
+  await fs.writeFile(path.join(workDir(id), 'SKILL.md'), '---\nname: version-demo\ndescription: v2\n---\nV2\n')
   const sync2 = await post('project/sync', { id })
   assert.equal(sync2.value.project.currentVersion, 2)
 
@@ -495,7 +502,7 @@ test('round/from-version restores an old version as a new version and opens a ne
   assert.equal(r.value.restoredFromVersion, 1)
   assert.equal(r.value.version.n, 3)
   assert.equal(r.value.round.version, 3)
-  const text = await fs.readFile(path.join(skillsRoot, 'version-demo', 'SKILL.md'), 'utf8')
+  const text = await fs.readFile(path.join(workDir(id), 'SKILL.md'), 'utf8')
   assert.match(text, /V1/)
 
   const bad = await post('round/from-version', { id, version: 99 })
@@ -504,7 +511,7 @@ test('round/from-version restores an old version as a new version and opens a ne
   await post('project/delete', { id })
 })
 
-test('project/variant shelves the original, creates a new-named draft, publish coexist restores it', async () => {
+test('project/variant keeps the original installed in the library; draft stays isolated; publish coexist installs the variant', async () => {
   await fs.mkdir(path.join(skillsRoot, 'origin-skill'), { recursive: true })
   await fs.writeFile(path.join(skillsRoot, 'origin-skill', 'SKILL.md'), '---\nname: origin-skill\ndescription: orig\n---\nbody\n')
   const imp = await post('project/import', { skillName: 'origin-skill' })
@@ -514,10 +521,12 @@ test('project/variant shelves the original, creates a new-named draft, publish c
   const v = await post('project/variant', { id, newName: 'origin-skill-v2' })
   assert.equal(v.status, 200, JSON.stringify(v))
   assert.equal(v.value.project.skillName, 'origin-skill-v2')
-  assert.equal(v.value.project.origin.movedOut, true)
-  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'origin-skill')), (e) => e.code === 'ENOENT')
-  assert.ok((await fs.stat(path.join(v.value.archivedTo, 'SKILL.md'))).isFile())
-  assert.ok((await fs.stat(path.join(skillsRoot, 'origin-skill-v2', 'SKILL.md'))).isFile())
+  assert.equal(v.value.project.origin.variant, true)
+  assert.equal(v.value.project.origin.movedOut, false)
+  // 原版不动，新名字也没有提前占技能库
+  assert.ok((await fs.stat(path.join(skillsRoot, 'origin-skill', 'SKILL.md'))).isFile())
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'origin-skill-v2')), (e) => e.code === 'ENOENT')
+  assert.ok((await fs.stat(path.join(workDir(id), 'SKILL.md'))).isFile())
 
   const again = await post('project/variant', { id, newName: 'another-name' })
   assert.equal(again.status, 400)
@@ -530,17 +539,21 @@ test('project/variant shelves the original, creates a new-named draft, publish c
   assert.equal(pub.status, 200, JSON.stringify(pub))
   assert.equal(pub.value.project.status, 'published')
   assert.equal(pub.value.project.origin.movedOut, false)
+  assert.equal(pub.value.project.origin.variant, false)
   assert.ok((await fs.stat(path.join(skillsRoot, 'origin-skill', 'SKILL.md'))).isFile())
   assert.ok((await fs.stat(path.join(skillsRoot, 'origin-skill-v2', 'SKILL.md'))).isFile())
 })
 
-test('publish replace lets the variant take over the original name', async () => {
+test('publish replace lets the variant take over the original name and archives the replaced original', async () => {
   await fs.mkdir(path.join(skillsRoot, 'origin-two'), { recursive: true })
   await fs.writeFile(path.join(skillsRoot, 'origin-two', 'SKILL.md'), '---\nname: origin-two\ndescription: orig2\n---\nbody2\n')
   const imp = await post('project/import', { skillName: 'origin-two' })
+  assert.equal(imp.status, 200, JSON.stringify(imp))
   const id = imp.value.project.id
   const v = await post('project/variant', { id, newName: 'origin-two-var' })
   assert.equal(v.status, 200, JSON.stringify(v))
+  // 改一下隔离草稿，确认发布的是变种内容
+  await fs.writeFile(path.join(workDir(id), 'SKILL.md'), '---\nname: origin-two\ndescription: orig2\n---\nvariant body\n')
 
   const preview = await post('publish/preview', { id, mode: 'replace' })
   assert.equal(preview.status, 200, JSON.stringify(preview))
@@ -550,13 +563,14 @@ test('publish replace lets the variant take over the original name', async () =>
   const pub = await post('publish', { id, mode: 'replace' })
   assert.equal(pub.status, 200, JSON.stringify(pub))
   assert.equal(pub.value.project.skillName, 'origin-two')
-  assert.ok((await fs.stat(path.join(skillsRoot, 'origin-two', 'SKILL.md'))).isFile())
+  const installed = await fs.readFile(path.join(skillsRoot, 'origin-two', 'SKILL.md'), 'utf8')
+  assert.match(installed, /variant body/)
   await assert.rejects(() => fs.stat(path.join(skillsRoot, 'origin-two-var')), (e) => e.code === 'ENOENT')
   const archived = path.join(tmp, 'studio', 'archive', id, 'origin-two', 'SKILL.md')
-  assert.ok((await fs.stat(archived)).isFile())
+  assert.match(await fs.readFile(archived, 'utf8'), /body2/)
 })
 
-test('deleting a variant draft restores the original into the library', async () => {
+test('deleting a variant draft leaves the original installed and never puts the variant in the library', async () => {
   await fs.mkdir(path.join(skillsRoot, 'origin-three'), { recursive: true })
   await fs.writeFile(path.join(skillsRoot, 'origin-three', 'SKILL.md'), '---\nname: origin-three\ndescription: orig3\n---\nbody3\n')
   const imp = await post('project/import', { skillName: 'origin-three' })
@@ -567,9 +581,10 @@ test('deleting a variant draft restores the original into the library', async ()
   assert.equal(del.status, 200, JSON.stringify(del))
   assert.ok((await fs.stat(path.join(skillsRoot, 'origin-three', 'SKILL.md'))).isFile())
   await assert.rejects(() => fs.stat(path.join(skillsRoot, 'origin-three-var')), (e) => e.code === 'ENOENT')
+  await assert.rejects(() => fs.stat(path.join(workDir(id), 'SKILL.md')), (e) => e.code === 'ENOENT')
 })
 
-test('project/original-status flags a tampered original and restore-original puts it back', async () => {
+test('project/original-status flags a tampered draft copy and restore-original puts it back', async () => {
   await fs.mkdir(path.join(skillsRoot, 'origin-four'), { recursive: true })
   await fs.writeFile(path.join(skillsRoot, 'origin-four', 'SKILL.md'), '---\nname: origin-four\ndescription: orig4\n---\nbody4\n')
   const imp = await post('project/import', { skillName: 'origin-four' })
@@ -578,13 +593,80 @@ test('project/original-status flags a tampered original and restore-original put
   const before = await post('project/original-status', { id })
   assert.equal(before.value.applicable, true)
   assert.equal(before.value.changed, false)
-  await fs.writeFile(path.join(skillsRoot, 'origin-four', 'SKILL.md'), 'tampered')
+  await fs.writeFile(path.join(workDir(id), 'SKILL.md'), 'tampered')
   const after = await post('project/original-status', { id })
   assert.equal(after.value.changed, true)
   const restored = await post('project/restore-original', { id })
   assert.equal(restored.status, 200, JSON.stringify(restored))
-  const text = await fs.readFile(path.join(skillsRoot, 'origin-four', 'SKILL.md'), 'utf8')
+  const text = await fs.readFile(path.join(workDir(id), 'SKILL.md'), 'utf8')
   assert.match(text, /body4/)
+  // 技能库里的已安装原版不受草稿改动影响
+  const installed = await fs.readFile(path.join(skillsRoot, 'origin-four', 'SKILL.md'), 'utf8')
+  assert.match(installed, /body4/)
+})
+
+test('drafts stay isolated after publish; republish and rename move only the installed copy', async () => {
+  const created = await post('project/create', { skillName: 'iso-demo', displayName: 'Iso' })
+  const id = created.value.project.id
+  // 新建即隔离：技能库里没有这个名字
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'iso-demo')), (e) => e.code === 'ENOENT')
+  await fs.writeFile(path.join(workDir(id), 'SKILL.md'), '---\nname: iso-demo\ndescription: one\n---\nONE\n')
+  const sync1 = await post('project/sync', { id })
+  assert.equal(sync1.value.project.currentVersion, 1)
+
+  const pub1 = await post('publish', { id, skillName: 'iso-demo' })
+  assert.equal(pub1.status, 200, JSON.stringify(pub1))
+  assert.match(await fs.readFile(path.join(skillsRoot, 'iso-demo', 'SKILL.md'), 'utf8'), /ONE/)
+  assert.equal(pub1.value.project.publishedName, 'iso-demo')
+
+  // 发布后继续改草稿：技能库里的已安装版本不动
+  await fs.writeFile(path.join(workDir(id), 'SKILL.md'), '---\nname: iso-demo\ndescription: two\n---\nTWO\n')
+  const sync2 = await post('project/sync', { id })
+  assert.equal(sync2.value.project.currentVersion, 2)
+  assert.match(await fs.readFile(path.join(skillsRoot, 'iso-demo', 'SKILL.md'), 'utf8'), /ONE/)
+
+  // 同名重发覆盖自己的已安装副本，不算名字冲突
+  const pub2 = await post('publish', { id, skillName: 'iso-demo', description: 'two' })
+  assert.equal(pub2.status, 200, JSON.stringify(pub2))
+  assert.match(await fs.readFile(path.join(skillsRoot, 'iso-demo', 'SKILL.md'), 'utf8'), /TWO/)
+
+  // 改名发布：新名字进库，旧的自有副本被移走
+  const pub3 = await post('publish', { id, skillName: 'iso-renamed' })
+  assert.equal(pub3.status, 200, JSON.stringify(pub3))
+  assert.equal(pub3.value.project.skillName, 'iso-renamed')
+  assert.equal(pub3.value.project.publishedName, 'iso-renamed')
+  await assert.rejects(() => fs.stat(path.join(skillsRoot, 'iso-demo')), (e) => e.code === 'ENOENT')
+  assert.match(await fs.readFile(path.join(skillsRoot, 'iso-renamed', 'SKILL.md'), 'utf8'), /TWO/)
+
+  // 别人的技能目录是冲突，绝不能被覆盖
+  await fs.mkdir(path.join(skillsRoot, 'foreign-skill'), { recursive: true })
+  await fs.writeFile(path.join(skillsRoot, 'foreign-skill', 'SKILL.md'), 'foreign\n')
+  const preview = await post('publish/preview', { id, skillName: 'foreign-skill' })
+  assert.equal(preview.value.nameConflict, true)
+  const blocked = await post('publish', { id, skillName: 'foreign-skill' })
+  assert.equal(blocked.status, 409)
+  assert.equal(blocked.code, 'name-taken')
+  assert.equal(await fs.readFile(path.join(skillsRoot, 'foreign-skill', 'SKILL.md'), 'utf8'), 'foreign\n')
+})
+
+test('project/import copies the installed skill into an isolated draft; the library stays untouched while iterating', async () => {
+  await fs.mkdir(path.join(skillsRoot, 'iso-import'), { recursive: true })
+  await fs.writeFile(path.join(skillsRoot, 'iso-import', 'SKILL.md'), '---\nname: iso-import\ndescription: live\n---\nLIVE\n')
+  const imported = await post('project/import', { skillName: 'iso-import' })
+  assert.equal(imported.status, 200, JSON.stringify(imported))
+  const id = imported.value.project.id
+  assert.equal(imported.value.project.publishedName, 'iso-import')
+  assert.match(await fs.readFile(path.join(workDir(id), 'SKILL.md'), 'utf8'), /LIVE/)
+
+  await fs.writeFile(path.join(workDir(id), 'SKILL.md'), '---\nname: iso-import\ndescription: draft\n---\nDRAFT\n')
+  await post('project/sync', { id })
+  // 迭代草稿不影响已安装的原版
+  assert.match(await fs.readFile(path.join(skillsRoot, 'iso-import', 'SKILL.md'), 'utf8'), /LIVE/)
+
+  // 删除草稿也不影响已安装的原版
+  const del = await post('project/delete', { id })
+  assert.equal(del.status, 200)
+  assert.match(await fs.readFile(path.join(skillsRoot, 'iso-import', 'SKILL.md'), 'utf8'), /LIVE/)
 })
 
 test('server cleanup', async () => {

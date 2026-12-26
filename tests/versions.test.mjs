@@ -11,10 +11,12 @@ process.env.SKILL_STUDIO_HOME = path.join(tmp, 'studio')
 const store = await import('../lib/project-store.js')
 const versions = await import('../lib/versions.js')
 const sf = await import('../lib/skill-files.js')
+const { projectWorkDir } = await import('../lib/paths.js')
 
 test('recordVersion: same content → null, changed content → v2, restore → v3', async () => {
   const project = await store.createProject({ skillName: 'ver-demo', displayName: 'Ver' })
-  const dir = await sf.ensureSkillDir('ver-demo')
+  const dir = projectWorkDir(project)
+  await fs.mkdir(dir, { recursive: true })
   await sf.writeText(path.join(dir, 'SKILL.md'), 'v1 content\n')
 
   const v1 = await versions.recordVersion(project, { changeNote: '初版', by: 'creator' })

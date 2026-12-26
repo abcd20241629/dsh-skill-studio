@@ -91,7 +91,7 @@ function makeHost() {
 
 async function makeProject(skillName = 'v2-demo') {
   const project = await createProject({ skillName, displayName: skillName })
-  const dir = path.join(skillsRoot, skillName)
+  const dir = path.join(tmp, 'studio', 'projects', project.id, 'skill')
   await fs.mkdir(dir, { recursive: true })
   await fs.writeFile(path.join(dir, 'SKILL.md'), `---\nname: ${skillName}\ndescription: demo\n---\n\n# Demo\n\nHello.\n`)
   return loadProject(project.id)
