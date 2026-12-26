@@ -539,5 +539,5 @@ test('promptCreator retries once when a turn ends with no visible text', async (
   const reply = await promptCreator(host, await loadProject(project.id), 'hi')
   assert.equal(reply, '好的，这是正文')
   assert.equal(calls, 2)
-  assert.match(host.prompts[1].text, /没有产出任何正文/)
+  assert.match(host.prompts[1].text, /没有返回正文/)
 })
