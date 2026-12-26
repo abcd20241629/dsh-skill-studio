@@ -406,3 +406,70 @@ test('old score without anchor falls back to its trial case lastSeq', async () =
   assert.equal(list[0].attempt, 1)
   assert.equal(list[0].anchorSeq, score.anchorSeq)
 })
+
+test('human checkpoints: finishing one score card never resumes iteration while other cards are pending', async () => {
+  const host = makeHost()
+  const studio = createStudioV2(host)
+  const project = await makeProject('v2-human-gate')
+  await writeStandardFromItems(project, [
+    { id: 's1', text: 'A' },
+    { id: 'h1', text: 'H', kind: 'human' },
+  ])
+  await studio.openTrial(project, { sync: true })
+  await studio.testerSend(project, { caseId: 'T1', text: 'one' })
+  const first = await studio.submitScore(project, { caseId: 'T1' })
+  await studio.testerSend(project, { caseId: 'T2', text: 'two' })
+  const second = await studio.submitScore(project, { caseId: 'T2' })
+  assert.deepEqual(first.pendingHuman, ['h1'])
+  assert.deepEqual(second.pendingHuman, ['h1'])
+
+  // grade the first card → the trial is NOT done
+  await studio.scoreHuman(await loadProject(project.id), { scoreId: first.id, items: [{ id: 'h1', result: 'pass', note: '' }], wake: true })
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal((await readLoop(await loadProject(project.id))).state, 'waiting_human')
+  assert.equal(host.prompts.filter((p) => /人工检查点已打全/.test(p.text)).length, 0)
+  const halfway = await loadProject(project.id)
+  await assert.rejects(() => studio.openTrial(halfway), (e) => e.code === 'human-pending')
+  await assert.rejects(() => studio.loopAction(halfway, 'resume'), (e) => e.code === 'human-pending')
+
+  // grade the last card → the creator is woken with the aggregate of ALL cards
+  await studio.scoreHuman(await loadProject(project.id), { scoreId: second.id, items: [{ id: 'h1', result: 'fail', note: '不够具体' }], wake: true })
+  await new Promise((r) => setTimeout(r, 60))
+  assert.equal((await readLoop(await loadProject(project.id))).state, 'running')
+  const wake = host.prompts.find((p) => /人工检查点已打全/.test(p.text))
+  assert.ok(wake)
+  assert.match(wake.text, /实验田 1 · 共 2 张分数卡/)
+  assert.match(wake.text, /T1/)
+  assert.match(wake.text, /T2/)
+  assert.match(wake.text, /不够具体/)
+  assert.match(wake.text, /未全过/)
+})
+
+test('same case tested twice: creator stays waiting until both score cards have human verdicts', async () => {
+  const host = makeHost()
+  const studio = createStudioV2(host)
+  const project = await makeProject('v2-human-repeat')
+  await writeStandardFromItems(project, [
+    { id: 's1', text: 'A' },
+    { id: 'h1', text: 'H', kind: 'human' },
+  ])
+  await studio.openTrial(project, { sync: true })
+  await studio.testerSend(project, { caseId: 'T1', text: 'run one' })
+  const a = await studio.submitScore(project, { caseId: 'T1' })
+  await studio.testerSend(project, { caseId: 'T1', text: 'run two' })
+  const b = await studio.submitScore(project, { caseId: 'T1' })
+  assert.equal(a.attempt, 1)
+  assert.equal(b.attempt, 2)
+
+  await studio.scoreHuman(await loadProject(project.id), { scoreId: a.id, items: [{ id: 'h1', result: 'pass', note: '' }], wake: true })
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal((await readLoop(await loadProject(project.id))).state, 'waiting_human')
+  assert.equal(host.prompts.filter((p) => /人工检查点已打全/.test(p.text)).length, 0)
+
+  await studio.scoreHuman(await loadProject(project.id), { scoreId: b.id, items: [{ id: 'h1', result: 'pass', note: '' }], wake: true })
+  await new Promise((r) => setTimeout(r, 60))
+  assert.equal((await readLoop(await loadProject(project.id))).state, 'running')
+  const wake = host.prompts.find((p) => /人工检查点已打全/.test(p.text))
+  assert.ok(wake)
+  assert.match(wake.text, /第2次/)
+})

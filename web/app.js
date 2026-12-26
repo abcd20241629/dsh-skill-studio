@@ -625,6 +625,10 @@ function renderTesterHead() {
     const loopState = v2?.loop?.state
     const loopLabel = { running: '自动循环进行中', waiting_human: '待你判人工检查点', paused: '自动循环已暂停', stopped: '自动循环已停止', done: '自动循环已完成' }[loopState]
     if (loopLabel) bits.push(loopLabel)
+    if (loopState === 'waiting_human') {
+      const pendingCards = (v2?.scores || []).filter((s) => (s.pendingHuman || []).length > 0).length
+      if (pendingCards > 0) bits.push(`还有 ${pendingCards} 张分数卡待判，全部打完才会继续`)
+    }
   }
   const notice = $('#tester-notice')
   notice.hidden = bits.length === 0
@@ -928,7 +932,9 @@ async function submitHumanScore(el) {
       if (key) delete S.scoreDrafts[key]
     }
     await refreshProject()
-    toast(result === 'pass' ? `已判「过」：${hid}` : `已判「不过」：${hid}`)
+    const pendingCards = (S.v2?.scores || []).filter((s) => (s.pendingHuman || []).length > 0).length
+    const base = result === 'pass' ? `已判「过」：${hid}` : `已判「不过」：${hid}`
+    toast(pendingCards > 0 ? `${base} · 还差 ${pendingCards} 张分数卡待判` : base)
   } catch (err) {
     toast(err.message, true)
   }
