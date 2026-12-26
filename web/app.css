@@ -1391,6 +1391,38 @@ details.tool-row .tool-result {
   line-height: 1.5;
   margin-bottom: 12px;
 }
+.field-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.field-error {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--danger);
+}
+.field input.is-invalid {
+  border-color: var(--danger);
+}
+.field .pub-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+  margin-bottom: 0;
+  cursor: pointer;
+}
+.field .pub-check input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
 .modal-actions {
   display: flex;
   justify-content: flex-end;

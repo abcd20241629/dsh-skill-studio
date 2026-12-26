@@ -1412,6 +1412,8 @@ async function openPublish() {
       mode: preview.variant ? 'replace' : null,
       skillName: preview.fields?.skillName || S.project.skillName,
       description: preview.fields?.description ?? S.project.description,
+      syncGithub: preview.github?.default === true,
+      error: null,
     }
     renderPublishModal()
   } catch (err) {
@@ -1438,11 +1440,15 @@ function renderPublishModal() {
         </div>
       </div>`
     : ''
+  const gh = preview.github || { configured: false, enabled: false, default: false }
+  const ghChecked = pub.syncGithub && gh.configured
+  const nameInvalid = Boolean(pub.error)
   const body = `${modes}
-    <div class="field"><label for="pub-name">名字（目录名）</label><input id="pub-name" value="${esc(pub.skillName)}" autocomplete="off"${variant && pub.mode === 'replace' ? ' disabled' : ''}></div>
+    <div class="field"><label for="pub-name">名字（目录名：英文小写字母、数字、连字符）</label><input id="pub-name" class="${nameInvalid ? 'is-invalid' : ''}" value="${esc(pub.skillName)}" autocomplete="off" aria-invalid="${nameInvalid ? 'true' : 'false'}"${variant && pub.mode === 'replace' ? ' disabled' : ''}>${nameInvalid ? `<div class="field-error" role="alert">${esc(pub.error)}</div>` : ''}<div class="field-hint">目录名只能用英文小写字母、数字和连字符（-），例如 nsfw-costume-design；中文显示名不受影响（当前：${esc(S.project.displayName)}）。</div></div>
     <div class="field"><label for="pub-desc">一句话描述（日常会话里判断要不要想起它）</label><textarea id="pub-desc" rows="3">${esc(pub.description || '')}</textarea></div>
+    <div class="field"><label class="pub-check"><input id="pub-github" type="checkbox"${ghChecked ? ' checked' : ''}${gh.configured ? '' : ' disabled'}><span>同时发布到 GitHub</span></label><div class="field-hint">${gh.configured ? '不勾选就只发布到本机技能库，不会上传 GitHub。' : '还没配置 GitHub 仓库（设置里填本地仓库目录后才能勾选）；这次只会发布到本机技能库。'}</div></div>
     ${warn ? `<div class="modal-warn">${esc(warn)}</div>` : ''}
-    <p class="modal-sub">名字和一句话描述已从 SKILL.md 自动带入，直接「确认发布」即可（想改也可以改）。发布前草稿只待在项目隔离区；发布后才会复制进本机技能库并同步 GitHub（如果已配置）。</p>
+    <p class="modal-sub">名字和一句话描述已从 SKILL.md 自动带入，直接「确认发布」即可（想改也可以改）。发布前草稿只待在项目隔离区；发布后才会复制进本机技能库。</p>
     <div class="modal-actions">
       <button class="tbtn" type="button" data-action="modal-close">再改改</button>
       <button class="tbtn primary" type="button" data-action="publish-confirm"${S.busy.publish ? ' disabled' : ''}>${S.busy.publish ? '发布中…' : '确认发布'}</button>
@@ -1461,12 +1467,31 @@ function renderPublishModal() {
 async function submitPublish() {
   const pub = S.publish
   if (!pub || S.busy.publish) return
-  S.publish.skillName = ($('#pub-name')?.value || '').trim()
-  S.publish.description = ($('#pub-desc')?.value || '').trim()
+  const name = ($('#pub-name')?.value || '').trim()
+  const description = ($('#pub-desc')?.value || '').trim()
+  const ghEl = $('#pub-github')
+  S.publish.skillName = name
+  S.publish.description = description
+  S.publish.syncGithub = ghEl ? ghEl.checked : false
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) {
+    S.publish.error = name === ''
+      ? '名字不能为空。'
+      : '目录名只能用英文小写字母、数字和连字符（-），不能有中文、空格或大写。例如：nsfw-costume-design（中文显示名不受影响）。'
+    renderPublishModal()
+    const input = $('#pub-name')
+    if (input) input.focus()
+    return
+  }
+  S.publish.error = null
   S.busy.publish = true
   renderPublishModal()
   try {
-    const body = { id: S.project.id, skillName: S.publish.skillName, description: S.publish.description }
+    const body = {
+      id: S.project.id,
+      skillName: name,
+      description,
+      syncGithub: S.publish.syncGithub === true,
+    }
     if (pub.preview.variant) body.mode = pub.mode || 'replace'
     const v = await api('publish', body)
     S.busy.publish = false
@@ -1474,14 +1499,15 @@ async function submitPublish() {
     closeModal()
     await refreshProject()
     const sync = v.sync || {}
-    if (sync.status === 'failed') toast(`已发布；GitHub 推送失败：${sync.message || '看设置'}`, true)
+    if (sync.status === 'failed') toast(`已发布；GitHub 推送失败：${sync.detail || sync.message || '看设置'}`, true)
     else if (sync.status === 'synced') toast('已发布，并同步到 GitHub')
+    else if (sync.status === 'skipped') toast('已发布到本机技能库（未同步 GitHub）')
     else if (sync.status === 'unconfigured') toast('已发布（还没配置 GitHub 仓库，未同步）')
     else toast('已发布')
   } catch (err) {
     S.busy.publish = false
+    S.publish.error = err instanceof Error ? err.message : String(err)
     renderPublishModal()
-    toast(err.message, true)
   }
 }
 
@@ -1573,7 +1599,7 @@ function renderSettingsModal() {
     ${roleRow('auditor', '审计员')}
     ${roleRow('tester', '试验田')}
     <div class="field"><label for="st-gh-repo">GitHub 仓库目录（本地 clone 路径）</label><input id="st-gh-repo" value="${esc(s.github?.repoDir || '')}" placeholder="例如 D:\\my-skills-repo" autocomplete="off"></div>
-    <div class="field"><label><input id="st-gh-enabled" type="checkbox"${s.github?.enabled ? ' checked' : ''} style="width:auto;margin-right:6px">发布时同步到 GitHub</label></div>
+    <div class="field"><label><input id="st-gh-enabled" type="checkbox"${s.github?.enabled ? ' checked' : ''} style="width:auto;margin-right:6px">发布时默认同步到 GitHub（发布弹窗里可改）</label></div>
     ${memoryHtml}`
   openModal(modalShell('设置', '三个角色各自用哪个模型；从可用清单里选，留空跟随全局。下面还能管创造者的记忆。', body,
     '<button class="tbtn" type="button" data-action="modal-close">取消</button><button class="tbtn primary" type="button" data-action="settings-submit">保存</button>'))

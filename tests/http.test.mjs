@@ -346,6 +346,8 @@ test('publish gate, preview, name conflict, publish and unconfigured sync', asyn
   assert.equal(preview.value.gate.ok, true)
   assert.equal(preview.value.nameConflict, false)
   assert.equal(preview.value.fields.skillName, 'http-demo')
+  assert.equal(preview.value.github.configured, false)
+  assert.equal(preview.value.github.default, false)
 
   // name conflict with an existing skill dir
   await fs.mkdir(path.join(skillsRoot, 'taken-name'), { recursive: true })
@@ -355,7 +357,7 @@ test('publish gate, preview, name conflict, publish and unconfigured sync', asyn
   assert.equal(blocked.status, 409)
   assert.equal(blocked.code, 'name-taken')
 
-  const published = await post('publish', { id, description: '发不出去的描述' })
+  const published = await post('publish', { id, description: '发不出去的描述', syncGithub: true })
   assert.equal(published.status, 200, JSON.stringify(published))
   assert.equal(published.value.project.status, 'published')
   assert.equal(published.value.project.publishedVersion, 3)
@@ -667,6 +669,27 @@ test('project/import copies the installed skill into an isolated draft; the libr
   const del = await post('project/delete', { id })
   assert.equal(del.status, 200)
   assert.match(await fs.readFile(path.join(skillsRoot, 'iso-import', 'SKILL.md'), 'utf8'), /LIVE/)
+})
+
+test('publish without GitHub sync: default off, explicit false → skipped, library still installed', async () => {
+  const created = await post('project/create', { skillName: 'no-gh-demo', displayName: 'No GH' })
+  assert.equal(created.status, 200, JSON.stringify(created))
+  const id = created.value.project.id
+  await fs.writeFile(path.join(workDir(id), 'SKILL.md'), '---\nname: no-gh-demo\ndescription: 只留本机\n---\n\n# Body\n')
+  await post('project/sync', { id })
+  const preview = await post('publish/preview', { id })
+  assert.equal(preview.value.github.default, false)
+  const pub = await post('publish', { id, syncGithub: false })
+  assert.equal(pub.status, 200, JSON.stringify(pub))
+  assert.equal(pub.value.sync.status, 'skipped')
+  assert.ok((await fs.stat(path.join(skillsRoot, 'no-gh-demo', 'SKILL.md'))).isFile())
+  // an explicit true still tries GitHub (unconfigured in this test env)
+  const created2 = await post('project/create', { skillName: 'gh-demo', displayName: 'GH' })
+  const id2 = created2.value.project.id
+  await fs.writeFile(path.join(workDir(id2), 'SKILL.md'), '---\nname: gh-demo\ndescription: 要分享\n---\n\n# Body\n')
+  await post('project/sync', { id: id2 })
+  const pub2 = await post('publish', { id: id2, syncGithub: true })
+  assert.equal(pub2.value.sync.status, 'unconfigured')
 })
 
 test('publish/preview and publish default to the name + description written in SKILL.md', async () => {
