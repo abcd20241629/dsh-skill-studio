@@ -260,10 +260,29 @@ test('v2 tools registry: studio_* tools registered with output.render', async ()
   const state = defs.get('studio_state')
   assert.equal(state.output.schema.type, 'string')
   assert.equal(typeof state.output.render, 'function')
-  assert.ok(defs.get('studio_trial_open').parameters.properties.force, 'studio_trial_open accepts force')
-  assert.ok(defs.get('studio_trial_refresh').parameters.properties.force, 'studio_trial_refresh accepts force')
+  assert.match(defs.get('studio_trial_open').description, /不能由创造者调用/)
+  assert.match(defs.get('studio_trial_refresh').description, /不能由创造者调用/)
   // calling state from a non-creator agent is refused
   await assert.rejects(() => state.execute({}, { agent: { id: 'nobody' } }), (e) => e.code === 'forbidden')
+})
+
+test('creator tools cannot open/refresh trials: new trials are user-opened only', async () => {
+  const host = makeHost()
+  const studio = createStudioV2(host)
+  const defs = new Map()
+  studio.registerTools({ register(def) { defs.set(def.name, def); return () => {} } })
+  const project = await makeProject('v2-no-self-open')
+  project.creatorSessionId = `creator-${project.id}`
+  await saveProject(project)
+  for (const name of ['studio_trial_open', 'studio_trial_refresh']) {
+    await assert.rejects(
+      () => defs.get(name).execute({}, { agent: { id: project.creatorSessionId } }),
+      (e) => e.code === 'user-trial-only',
+    )
+  }
+  // nothing was created by the refused calls
+  const ov = await studio.overview(await loadProject(project.id))
+  assert.equal(ov.trial, null)
 })
 
 test('v2 HTTP routes: overview/get, trial/blocks, score/human, memory', async () => {
