@@ -225,7 +225,7 @@ node scripts/studio.mjs publish '{"id":"st-xxxx","description":"一句话描述"
 
 - 项目工作副本：`projects/<id>/skill/`（`paths.projectWorkDir`）。新版本快照 `versions/v<n>/`、文件读写、文件编辑、`restore-original`、`round/from-version` 全部只碰这个隔离目录。
 - 本机技能库 `$DSH_HOME/skills/` 只在 `publish` 时被写：由 `isolation.installToLibrary` 先复制到 staging 再原子替换目标目录；`project.publishedName` 记录本项目的自有安装副本，`project/variant`（`origin.variant`）之前，同名覆盖仅允许自有副本，外来目录一律 `name-taken`。
-- 创造者须知 v5：告知创造者隔离草稿区路径，且技能库只读、不要直接写。老会话下次发消息会自动重注入。
+- 创造者须知 v6：告知创造者隔离草稿区路径，且技能库只读、不要直接写；访谈按缺口问、答完同一回合交付「契约 + 达标标准 + 测试方案书 + SKILL.md 初稿」并写盘，不再另要一次确认；自动迭代授权在访谈里问掉。老会话下次发消息会自动重注入。
 - 发布后继续改草稿不影响已安装版本；再点发布才覆盖。改名发布会移除旧的自有安装副本 + GitHub 侧删除旧名目录（`syncPublished action:'delete'`）。
 - 旧数据迁移（`lib/isolation.js` `migrateDrafts`，首次请求/工具调用时一次性执行）：老的新建草稿从技能库**移出**到项目隔离区；导入的原版 / 已发布项目把技能库副本**复制**进隔离区并留在技能库；旧变种（原版在 archive）迁移后 `origin.variant=true`；技能库缺失但有版本快照时用最新快照播种隔离区。
 - 删除草稿：只把隔离草稿移进 `_trash`，不碰技能库；变种/导入场景不再改动已安装原版。
