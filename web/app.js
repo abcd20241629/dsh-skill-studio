@@ -941,15 +941,29 @@ async function submitHumanScore(el) {
 }
 
 async function openNewTrial() {
+  await doOpenNewTrial(false)
+}
+
+async function doOpenNewTrial(force) {
+  if (!S.project) return
   S.busy.trial = true
   renderTopbar()
   renderTesterControls()
   try {
-    const v = await api('trial/open', { id: S.project.id })
+    const v = await api('trial/open', { id: S.project.id, ...(force ? { force: true } : {}) })
     await refreshProject()
     const n = v?.trial?.n
-    if (n) toast(`已开启实验田 ${n}`)
+    if (n) toast(force ? `已跳过待判分数卡，开启实验田 ${n}` : `已开启实验田 ${n}`)
   } catch (err) {
+    if (!force && err.code === 'human-pending') {
+      confirmModal(
+        '跳过未判分数卡，直接重测？',
+        `${err.message}\n\n旧实验田和待判分数卡会保留（仍可回看），只是这一轮不等它们了；新实验田开好后创造者会继续跑测试。`,
+        '跳过并开新实验田',
+        () => doOpenNewTrial(true),
+      )
+      return
+    }
     toast(err.message, true)
   } finally {
     S.busy.trial = false

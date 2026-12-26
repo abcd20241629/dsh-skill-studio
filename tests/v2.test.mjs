@@ -260,6 +260,8 @@ test('v2 tools registry: studio_* tools registered with output.render', async ()
   const state = defs.get('studio_state')
   assert.equal(state.output.schema.type, 'string')
   assert.equal(typeof state.output.render, 'function')
+  assert.ok(defs.get('studio_trial_open').parameters.properties.force, 'studio_trial_open accepts force')
+  assert.ok(defs.get('studio_trial_refresh').parameters.properties.force, 'studio_trial_refresh accepts force')
   // calling state from a non-creator agent is refused
   await assert.rejects(() => state.execute({}, { agent: { id: 'nobody' } }), (e) => e.code === 'forbidden')
 })
@@ -472,4 +474,33 @@ test('same case tested twice: creator stays waiting until both score cards have 
   const wake = host.prompts.find((p) => /人工检查点已打全/.test(p.text))
   assert.ok(wake)
   assert.match(wake.text, /第2次/)
+})
+
+test('force open: user can skip pending human verdicts and retest; old cards stay on disk', async () => {
+  const host = makeHost()
+  const studio = createStudioV2(host)
+  const project = await makeProject('v2-force-open')
+  await writeStandardFromItems(project, [
+    { id: 's1', text: 'A' },
+    { id: 'h1', text: 'H', kind: 'human' },
+  ])
+  await studio.openTrial(project, { sync: true })
+  await studio.testerSend(project, { caseId: 'T1', text: 'one' })
+  const score = await studio.submitScore(project, { caseId: 'T1' })
+  assert.deepEqual(score.pendingHuman, ['h1'])
+
+  const blocked = await loadProject(project.id)
+  await assert.rejects(() => studio.openTrial(blocked), (e) => e.code === 'human-pending')
+  const next = await studio.openTrial(await loadProject(project.id), { sync: true, force: true })
+  assert.equal(next.n, 2)
+  assert.equal(next.status, 'open')
+
+  const fresh = await loadProject(project.id)
+  const ov = await studio.overview(fresh)
+  assert.equal(ov.trial.n, 2)
+  assert.equal(ov.trial.status, 'open')
+  // 旧实验田的待判分数卡原样保留，可回看
+  const old = await studio.scoresFor(fresh, { trialN: 1 })
+  assert.equal(old.length, 1)
+  assert.deepEqual(old[0].pendingHuman, ['h1'])
 })
