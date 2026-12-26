@@ -1442,7 +1442,7 @@ function renderPublishModal() {
     <div class="field"><label for="pub-name">名字（目录名）</label><input id="pub-name" value="${esc(pub.skillName)}" autocomplete="off"${variant && pub.mode === 'replace' ? ' disabled' : ''}></div>
     <div class="field"><label for="pub-desc">一句话描述（日常会话里判断要不要想起它）</label><textarea id="pub-desc" rows="3">${esc(pub.description || '')}</textarea></div>
     ${warn ? `<div class="modal-warn">${esc(warn)}</div>` : ''}
-    <p class="modal-sub">发布前草稿只待在项目隔离区。发布后：草稿才被复制进本机技能库（状态改为「已发布」），并自动同步一次 GitHub（如果已配置）。</p>
+    <p class="modal-sub">名字和一句话描述已从 SKILL.md 自动带入，直接「确认发布」即可（想改也可以改）。发布前草稿只待在项目隔离区；发布后才会复制进本机技能库并同步 GitHub（如果已配置）。</p>
     <div class="modal-actions">
       <button class="tbtn" type="button" data-action="modal-close">再改改</button>
       <button class="tbtn primary" type="button" data-action="publish-confirm"${S.busy.publish ? ' disabled' : ''}>${S.busy.publish ? '发布中…' : '确认发布'}</button>

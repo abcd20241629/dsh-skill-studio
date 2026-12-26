@@ -669,6 +669,27 @@ test('project/import copies the installed skill into an isolated draft; the libr
   assert.match(await fs.readFile(path.join(skillsRoot, 'iso-import', 'SKILL.md'), 'utf8'), /LIVE/)
 })
 
+test('publish/preview and publish default to the name + description written in SKILL.md', async () => {
+  const created = await post('project/create', { skillName: 'autofill-demo', displayName: 'Auto' })
+  assert.equal(created.status, 200, JSON.stringify(created))
+  const id = created.value.project.id
+  await fs.writeFile(
+    path.join(workDir(id), 'SKILL.md'),
+    '---\nname: autofill-demo\ndescription: 从 SKILL.md 带来的描述\n---\n\n# Body\n',
+  )
+  const sync = await post('project/sync', { id })
+  assert.equal(sync.status, 200)
+  const preview = await post('publish/preview', { id })
+  assert.equal(preview.status, 200)
+  assert.equal(preview.value.fields.skillName, 'autofill-demo')
+  assert.equal(preview.value.fields.description, '从 SKILL.md 带来的描述')
+
+  const pub = await post('publish', { id })
+  assert.equal(pub.status, 200, JSON.stringify(pub))
+  const text = await fs.readFile(path.join(skillsRoot, 'autofill-demo', 'SKILL.md'), 'utf8')
+  assert.match(text, /description: 从 SKILL.md 带来的描述/)
+})
+
 test('server cleanup', async () => {
   await new Promise((resolve) => server.close(resolve))
   await fs.rm(tmp, { recursive: true, force: true })

@@ -229,6 +229,7 @@ node scripts/studio.mjs publish '{"id":"st-xxxx","description":"一句话描述"
 - 打分锚定：每次交卷记下 `attempt / fromSeq / toSeq / anchorSeq`（anchorSeq = 这次尝试最后一条 assistant 输出）；界面把所有分数卡（不是只显示每 case 最新一张）按 anchorSeq 插在对应输出后面，并标「第 N 次交卷」。重复交卷幂等。旧分数没有 anchor 时用 trial.cases 的 lastSeq 兜底定位。
 - 人工检查点门禁：`scoreHuman` 只有在最新实验田**没有任何分数卡剩待判**时才把 loop 置 running 并叫醒创造者（叫醒消息汇总全部分数卡的结果与理由）；还有待判时 loop 保持 waiting_human、不叫醒。`openTrial` / `trial/from-version` / `loopAction('resume')` 在有待判时抛 `human-pending`；watchdog 发现 running 却有待判时把 loop 收回 waiting_human。界面在试验田提示与评分 toast 里显示还差几张分数卡待判。
 - 用户显式跳过重测：界面点「开启新实验田」若被 `human-pending` 拦住，会弹确认「跳过未判分数卡，直接重测？」；确认后 `trial/open {force:true}`（`trial/refresh` 同理）开新实验田、旧实验田与待判分数卡保留、loop 置 running 并唤醒创造者按 testplan 继续测试。创造者没有开田工具权限（`user-trial-only`），跳过由用户在界面确认。
+- 发布弹窗自动带入：名字用 project.skillName（变种 replace 用原版名、coexist 用变种名）；一句话描述由 `publish/preview` 从 `skill/SKILL.md` 的 frontmatter description 自动带入（空则回退 project.description）；`publish` 传空 description 也不会覆盖 SKILL.md 原有描述。用户直接点「确认发布」即可。
 - 发布后继续改草稿不影响已安装版本；再点发布才覆盖。改名发布会移除旧的自有安装副本 + GitHub 侧删除旧名目录（`syncPublished action:'delete'`）。
 - 旧数据迁移（`lib/isolation.js` `migrateDrafts`，首次请求/工具调用时一次性执行）：老的新建草稿从技能库**移出**到项目隔离区；导入的原版 / 已发布项目把技能库副本**复制**进隔离区并留在技能库；旧变种（原版在 archive）迁移后 `origin.variant=true`；技能库缺失但有版本快照时用最新快照播种隔离区。
 - 删除草稿：只把隔离草稿移进 `_trash`，不碰技能库；变种/导入场景不再改动已安装原版。
